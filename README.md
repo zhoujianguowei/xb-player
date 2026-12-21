@@ -299,6 +299,18 @@ npm run install:local           # 打包（dir）并安装到当前用户 ~/.loc
 ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
 ```
 
+### 自动发布 GitHub Releases（GitHub Actions）
+
+仓库内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在 Linux / Windows / macOS 三种 GitHub 托管 runner 上分别构建并上传安装包到 GitHub Releases：
+
+- **自动触发**：推送形如 `v0.1.0` 的 tag（`git tag v0.1.0 && git push origin v0.1.0`），工作流会构建并发布 `v0.1.0` Release
+- **手动触发**：在 GitHub 仓库的 Actions 页面选择 “Build and Release” → Run workflow，填写 `tag`（如 `v0.1.0`）即可重新生成/覆盖发布
+- **发布产物**：
+  - Linux：`XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb`
+  - Windows：`XiaobaiPlayer-0.1.0-setup.exe`
+  - macOS：`XiaobaiPlayer-0.1.0-arm64.dmg`（Apple Silicon）、`XiaobaiPlayer-0.1.0-x64.dmg`（Intel）
+- 工作流会先运行 `npm run typecheck`、`npm test`，并校验随包 mpv 已成功准备；随后用 `gh release upload --clobber` 将产物上传到对应 tag 的 Release（Release 不存在时自动创建）
+
 ### 跨平台说明
 
 - 本项目在 Linux X11（GNOME，3840×2160 @2x 缩放）环境下完成开发与实机验证，已验证 `release/linux-unpacked`、AppImage、deb 与用户级安装

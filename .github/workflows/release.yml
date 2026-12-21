@@ -1,0 +1,126 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-22.04
+            dir: linux-x64
+            artifact: linux-x64
+          - name: win32-x64
+            os: windows-latest
+            dir: win32-x64
+            artifact: win32-x64
+          - name: darwin-arm64
+            os: macos-15
+            dir: darwin-arm64
+            artifact: darwin-arm64
+          - name: darwin-x64
+            os: macos-15-intel
+            dir: darwin-x64
+            artifact: darwin-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Linux mpv
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mpv
+
+      - name: Install macOS mpv
+        if: runner.os == 'macOS'
+        run: brew install mpv
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck and test
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Prepare bundled mpv
+        shell: bash
+        run: |
+          PLATFORM="${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'win32' || 'darwin' }}"
+          ARCH="${{ matrix.name == 'darwin-arm64' && 'arm64' || 'x64' }}"
+          node scripts/prepare-mpv.mjs --platform "$PLATFORM" --arch "$ARCH" --force
+          ls -la "resources/bin/${{ matrix.dir }}"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            test -f "resources/bin/${{ matrix.dir }}/mpv.exe"
+          else
+            test -x "resources/bin/${{ matrix.dir }}/mpv"
+          fi
+
+      - name: Build Linux packages
+        if: runner.os == 'Linux'
+        run: npm run pack:linux
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        run: npm run pack:win
+
+      - name: Build macOS dmg
+        if: runner.os == 'macOS'
+        run: npm run pack:mac
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          if-no-files-found: error
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.exe
+            release/*.dmg
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ env.RELEASE_TAG }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -lh dist
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$REPO" --title "小白影音 $TAG" --generate-notes
+          fi
