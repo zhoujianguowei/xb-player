@@ -301,15 +301,15 @@ ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
 
 ### 自动发布 GitHub Releases（GitHub Actions）
 
-仓库内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在 Linux / Windows / macOS 三种 GitHub 托管 runner 上分别构建并上传安装包到 GitHub Releases：
+仓库内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在 Linux / Windows / macOS（Apple Silicon，macos-15）三种 GitHub 托管 runner 上分别构建并上传安装包到 GitHub Releases：
 
 - **自动触发**：推送形如 `v0.1.0` 的 tag（`git tag v0.1.0 && git push origin v0.1.0`），工作流会构建并发布 `v0.1.0` Release
 - **手动触发**：在 GitHub 仓库的 Actions 页面选择 “Build and Release” → Run workflow，填写 `tag`（如 `v0.1.0`）即可重新生成/覆盖发布
 - **发布产物**：
   - Linux：`XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb`
   - Windows：`XiaobaiPlayer-0.1.0-setup.exe`
-  - macOS：`XiaobaiPlayer-0.1.0-arm64.dmg`（Apple Silicon）、`XiaobaiPlayer-0.1.0-x64.dmg`（Intel）
-- 工作流会先运行 `npm run typecheck`、`npm test`，并校验随包 mpv 已成功准备；随后用 `gh release upload --clobber` 将产物上传到对应 tag 的 Release（Release 不存在时自动创建）
+  - macOS：`XiaobaiPlayer-0.1.0-arm64.dmg`（Apple Silicon；Intel 版 dmg 请在 Intel Mac 上按上文命令本地构建，CI 未包含 Intel runner，因为 GitHub 的 Intel macOS runner 上 Homebrew 需从源码编译 mpv，耗时过长）
+- 工作流会先运行 `npm run typecheck`、`npm test`，并校验随包 mpv 已成功准备且能运行 `mpv --version`；随后各构建任务直接调用 `gh release upload --clobber` 将产物上传到对应 tag 的 Release（Release 不存在时自动创建），不占用 Actions artifacts 存储配额
 
 ### 跨平台说明
 
