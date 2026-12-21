@@ -188,20 +188,120 @@ electron-builder.yml          多平台打包配置
 
 ## 打包分发
 
-```bash
-npm run pack:linux        # AppImage + deb → release/（内嵌随包 mpv）
-npm run pack:linux:dir    # 仅生成解包目录 release/linux-unpacked（内嵌随包 mpv）
-npm run pack:win          # NSIS 安装包 → release/
-npm run pack:mac          # dmg（当前架构）→ release/
-npm run install:local     # Linux 打包（dir）并安装到当前用户 ~/.local
-npm run prepare-mpv -- --force   # 重新生成当前平台的 resources/bin/<platform>-<arch>/
+每个平台的 `pack:*` 命令都会依次执行三步：`scripts/prepare-mpv.mjs`（准备随包 mpv）→ `electron-vite build`（编译主进程 / 预加载 / 渲染进程）→ `electron-builder`（生成安装包到 `release/`）。
+
+### 命令速查
+
+| 平台 | 建议构建环境 | 命令 | 产物（`release/`） |
+| --- | --- | --- | --- |
+| Windows | Windows 10/11 x64 | `npm run pack:win` | `XiaobaiPlayer-0.1.0-setup.exe`（NSIS 安装包） |
+| macOS（Apple Silicon） | M 系列 Mac | `npm run pack:mac` | `XiaobaiPlayer-0.1.0-arm64.dmg` |
+| macOS（Intel） | Intel Mac | `npm run pack:mac` | `XiaobaiPlayer-0.1.0-x64.dmg` |
+| Linux x64 | Linux x64 | `npm run pack:linux` | `XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb` |
+| Linux x64（仅解包目录） | Linux x64 | `npm run pack:linux:dir` | `linux-unpacked/` |
+| Linux x64（用户级安装） | Linux x64 | `npm run install:local` | 安装到 `~/.local/opt/thunder-player/` |
+
+通用准备与约定：
+
+- 构建机需安装 Node.js `^20.19.0 || >=22.12.0` 与 npm，并在**目标操作系统**上执行 `npm install`（Electron、electron-builder 工具链按当前平台下载）
+- 打包配置见 [`electron-builder.yml`](electron-builder.yml)；图标为 `build/icon.png`（512×512，Linux/macOS）与 `build/icon.ico`（Windows）
+- 所有产物统一输出到 `release/`，产物文件名前缀为 `XiaobaiPlayer-`；安装后应用内显示名称为“小白影音”
+- `resources/bin/<platform>-<arch>/` 下的 mpv 二进制已被 `.gitignore` 忽略，不随仓库分发，需在打包机上由 `prepare-mpv` 生成（或手动放入），再由 `extraResources` 复制到安装包的 `resources/bin/`
+- 应用启动时优先使用包内 mpv（`process.resourcesPath/bin/<platform>-<arch>/mpv[.exe]`），并把同目录 `lib/` 加入 `LD_LIBRARY_PATH`（Linux）或 `DYLD_LIBRARY_PATH`（macOS）；Windows 的 DLL 与 `mpv.exe` 放在同一目录即可被自动加载
+- 自动准备失败（例如无法访问 GitHub、缺少 7z 或系统未安装 mpv）时打包仍会继续，运行时回退到系统 `PATH` 中的 mpv；此时安装包不再自包含 mpv，建议排查后重新打包
+- `prepare-mpv` 对已存在的二进制默认跳过，使用 `npm run prepare-mpv -- --force` 可强制重新生成当前平台/架构的 mpv
+
+### Windows：生成 .exe 安装包
+
+环境要求：Windows 10/11 x64、Node.js 22 LTS、Git；自动下载 mpv 时需要可访问 GitHub 并安装 [7-Zip](https://www.7-zip.org/)（提供 `7z` / `7za` 命令）。
+
+在 PowerShell 或 CMD 中执行：
+
+```powershell
+npm install
+npm run pack:win
 ```
 
-- 打包配置见 [`electron-builder.yml`](electron-builder.yml)；图标为 `build/icon.png`（512×512）与 `build/icon.ico`
-- 每个 `pack:*` 脚本都会先执行 `scripts/prepare-mpv.mjs`，把当前平台/架构的 mpv 放进 `resources/bin/<platform>-<arch>/`，通过 `extraResources` 复制到安装包的 `resources/bin/`；应用启动时优先使用包内 mpv（`process.resourcesPath/bin/<platform>-<arch>/mpv[.exe]`），并把同目录 `lib/` 加入 `LD_LIBRARY_PATH`（Linux）或 `DYLD_LIBRARY_PATH`（macOS）。已存在时默认跳过，`--force` 可强制重新生成
-- 自动准备失败（例如 Windows 上下载受限或缺少 7z）时打包仍会继续，运行时回退到系统 `PATH` 中的 mpv；也可以手动把 mpv 放到 `resources/bin/<platform>-<arch>/`（目录约定见 [`resources/bin/README.md`](resources/bin/README.md)）
-- Linux 的 AppImage / deb 由 `electron-builder` 生成到 `release/`；本项目开发机上已验证 `release/linux-unpacked` 与用户级安装；`pack:win` / `pack:mac` 的产物文件名前缀为 `XiaobaiPlayer-`
-- **跨平台说明**：
-  - 本项目在 Linux X11（GNOME，3840×2160 @2x 缩放）环境下完成开发与实机验证；
-  - Windows / macOS 的窗口嵌入与打包流程未在开发机上实测。由于 mpv 使用 `--wid` 嵌入，Windows 上由 mpv 创建子窗口、macOS 上 mpv 使用 `--wid` 的嵌入行为可能与 X11 略有差异；如遇嵌入或打包问题，可优先检查 `src/main/windows.ts` 中 overlay 的父子窗口与全屏逻辑，以及 `resources/bin` 中的 mpv 是否与目标架构匹配
-  - **mpv 采用 GPLv2+ 许可**：随包分发 mpv 时需遵守 GPL 相关义务（详见 `resources/bin/README.md`）
+产物：
+
+- `release\XiaobaiPlayer-0.1.0-setup.exe`：NSIS 安装向导，可选择安装目录并创建开始菜单 / 桌面快捷方式（快捷方式名称“小白影音”）
+- `release\win-unpacked\`：未压缩的免安装目录，其中 `小白影音.exe` 可直接运行（需连同整个目录一起拷贝，内含 `resources\bin\win32-x64\mpv.exe` 及依赖 DLL）
+
+随包 mpv 准备说明（Windows）：
+
+1. 若构建机 `PATH` 中已有 `mpv.exe`，脚本会直接复制 `mpv.exe` 及同目录的 `.dll` / `.exe` 依赖到 `resources\bin\win32-x64\`
+2. 否则通过 GitHub API 获取 [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases) 最新版的 `mpv-x86_64-*.7z`，用 `7z` 解压并提取 `mpv.exe` 及全部依赖到 `resources\bin\win32-x64\`
+3. 网络下载受限时，可手动下载上述构建并解压，把 `mpv.exe` 与同目录全部 `.dll` / `.exe` 复制到 `resources\bin\win32-x64\`；或设置环境变量 `MPV_WIN_URL` 指向可用镜像地址后重新运行：
+
+```powershell
+$env:MPV_WIN_URL = "https://your-mirror.example/mpv-x86_64.7z"
+npm run pack:win
+```
+
+4. 如需强制重新生成随包 mpv：
+
+```powershell
+npm run prepare-mpv -- --platform win32 --arch x64 --force
+```
+
+补充说明：
+
+- 当前配置仅生成 x64 的 NSIS 安装包（`electron-builder.yml` 中 `win.target` 为 `nsis`、`arch` 为 `x64`）
+- 建议在 Windows 上构建；在 Linux / macOS 上交叉构建 Windows 安装包需要 Wine 及额外的工具链下载，本项目未验证该路径
+
+### macOS：生成 .dmg 安装包
+
+环境要求：macOS 12+（Apple Silicon 或 Intel，与目标架构一致）、Xcode Command Line Tools（提供 `otool`、`install_name_tool`、`codesign`）、Homebrew、Node.js 22 LTS。
+
+```bash
+# 首次需要：安装命令行工具与 mpv（自带全部 dylib 依赖）
+xcode-select --install
+brew install mpv
+
+npm install
+npm run pack:mac
+```
+
+产物（按当前 Mac 架构生成）：
+
+- Apple Silicon：`release/XiaobaiPlayer-0.1.0-arm64.dmg`
+- Intel：`release/XiaobaiPlayer-0.1.0-x64.dmg`
+- 中间产物：`release/mac-arm64/小白影音.app` 或 `release/mac/小白影音.app`
+
+随包 mpv 准备说明（macOS）：`prepare-mpv --platform darwin` 会自动查找 `PATH`、`/opt/homebrew/bin/mpv` 或 `/usr/local/bin/mpv`，递归把 mpv 的非系统 dylib 复制到 `resources/bin/darwin-<arch>/lib/`，用 `install_name_tool` 将依赖路径改写为 `@loader_path/...`，并用 `codesign --sign -` 做 ad-hoc 签名；运行时 `src/main/mpvBinary.ts` 会自动注入 `DYLD_LIBRARY_PATH`。强制重新生成：
+
+```bash
+npm run prepare-mpv -- --force
+```
+
+补充说明：
+
+- `electron-builder.yml` 中 `mac.target` 为 `dmg` 且未固定 `arch`，默认只打包当前主机架构；需要同时提供 arm64 与 x64 两个 dmg 时，请分别在 Apple Silicon 与 Intel 构建机（或对应架构的 Node / Homebrew 环境）上执行 `npm run pack:mac`
+- 默认未配置 Apple Developer 签名与公证：其他 Mac 首次打开可能被 Gatekeeper 拦截，可右键 → 打开，或在“系统设置 → 隐私与安全性”中放行（必要时执行 `xattr -cr "/Applications/小白影音.app"`）；正式分发建议准备 Developer ID 证书并配置 `CSC_LINK`、`CSC_KEY_PASSWORD` 及公证相关环境变量（`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID` 等）
+- 必须在 macOS 上生成 dmg（依赖 `hdiutil` 等 macOS 工具），Linux / Windows 上无法直接产出 dmg
+- 如果无法使用 Homebrew mpv，也可以手动把 mpv 及其 dylib 放到 `resources/bin/darwin-<arch>/`（详见 [`resources/bin/README.md`](resources/bin/README.md)），但推荐使用脚本自动收集依赖
+
+### Linux：生成 AppImage / deb 或本地安装
+
+```bash
+sudo apt install mpv            # 打包脚本从此复制随包 mpv 及依赖动态库（首次）
+npm install
+npm run pack:linux              # AppImage + deb → release/
+npm run pack:linux:dir          # 仅生成解包目录 release/linux-unpacked/
+npm run install:local           # 打包（dir）并安装到当前用户 ~/.local
+```
+
+- `pack:linux` 生成 `release/XiaobaiPlayer-0.1.0-x86_64.AppImage` 与 `release/XiaobaiPlayer-0.1.0-amd64.deb`，并把系统 mpv 及其全部非 glibc 动态库复制到 `resources/bin/linux-x64/{mpv,lib/}`
+- `install:local` 不需要 root，会把程序安装到 `~/.local/opt/thunder-player/` 并写入启动器、桌面入口与图标（详见上文“Linux 本地用户级安装”）
+- 若 `electron-builder` 需要下载 Electron 且访问 GitHub 超时，可指定镜像后重试，例如：
+
+```bash
+ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
+```
+
+### 跨平台说明
+
+- 本项目在 Linux X11（GNOME，3840×2160 @2x 缩放）环境下完成开发与实机验证，已验证 `release/linux-unpacked`、AppImage、deb 与用户级安装
+- Windows / macOS 的窗口嵌入与打包流程未在开发机上实测。由于 mpv 使用 `--wid` 嵌入，Windows 上由 mpv 创建子窗口、macOS 上 mpv 使用 `--wid` 的嵌入行为可能与 X11 略有差异；如遇嵌入或打包问题，可优先检查 `src/main/windows.ts` 中 overlay 的父子窗口与全屏逻辑，以及 `resources/bin` 中的 mpv 是否与目标架构匹配
+- 手动放置 mpv 的目录约定、来源与许可说明见 [`resources/bin/README.md`](resources/bin/README.md)
+- **mpv 采用 GPLv2+ 许可**：随包分发 mpv 时需遵守 GPL 相关义务（提供许可证文本与对应源码获取方式）
