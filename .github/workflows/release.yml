@@ -96,36 +96,25 @@ jobs:
         if: runner.os == 'macOS'
         run: npm run pack:mac
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          if-no-files-found: error
-          path: |
-            release/*.AppImage
-            release/*.deb
-            release/*.exe
-            release/*.dmg
-
-  release:
-    name: Publish GitHub Release
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
       - name: Publish release assets
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ env.RELEASE_TAG }}
           REPO: ${{ github.repository }}
         run: |
-          ls -lh dist
+          files=()
+          for f in release/*.AppImage release/*.deb release/*.exe release/*.dmg; do
+            if [ -f "$f" ]; then files+=("$f"); fi
+          done
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No release files found in release/"
+            exit 1
+          fi
+          printf 'Uploading to %s:\n' "$TAG"
+          printf '  %s\n' "${files[@]}"
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+            gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber
           else
-            gh release create "$TAG" dist/* --repo "$REPO" --title "小白影音 $TAG" --generate-notes
+            gh release create "$TAG" "${files[@]}" --repo "$REPO" --title "小白影音 $TAG" --generate-notes
           fi
