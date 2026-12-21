@@ -75,8 +75,13 @@ jobs:
           ls -la "resources/bin/${{ matrix.dir }}"
           if [ "${{ runner.os }}" = "Windows" ]; then
             test -f "resources/bin/${{ matrix.dir }}/mpv.exe"
+            "resources/bin/${{ matrix.dir }}/mpv.exe" --version | head -n 1
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            test -x "resources/bin/${{ matrix.dir }}/mpv"
+            DYLD_LIBRARY_PATH="$PWD/resources/bin/${{ matrix.dir }}/lib" "resources/bin/${{ matrix.dir }}/mpv" --version | head -n 1
           else
             test -x "resources/bin/${{ matrix.dir }}/mpv"
+            LD_LIBRARY_PATH="$PWD/resources/bin/${{ matrix.dir }}/lib" "resources/bin/${{ matrix.dir }}/mpv" --version | head -n 1
           fi
 
       - name: Build Linux packages

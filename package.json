@@ -17,10 +17,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "prepare-mpv": "node scripts/prepare-mpv.mjs",
-    "pack:linux": "node scripts/prepare-mpv.mjs --platform linux && electron-vite build && electron-builder --linux",
-    "pack:linux:dir": "node scripts/prepare-mpv.mjs --platform linux && electron-vite build && electron-builder --linux dir",
-    "pack:win": "node scripts/prepare-mpv.mjs --platform win32 && electron-vite build && electron-builder --win",
-    "pack:mac": "node scripts/prepare-mpv.mjs --platform darwin && electron-vite build && electron-builder --mac",
+    "pack:linux": "node scripts/prepare-mpv.mjs --platform linux && electron-vite build && electron-builder --linux --publish never",
+    "pack:linux:dir": "node scripts/prepare-mpv.mjs --platform linux && electron-vite build && electron-builder --linux dir --publish never",
+    "pack:win": "node scripts/prepare-mpv.mjs --platform win32 && electron-vite build && electron-builder --win --publish never",
+    "pack:mac": "node scripts/prepare-mpv.mjs --platform darwin && electron-vite build && electron-builder --mac --publish never",
     "install:local": "npm run pack:linux:dir && node scripts/install-linux.mjs"
   },
   "dependencies": {

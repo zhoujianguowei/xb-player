@@ -249,77 +249,199 @@ function bundleMac() {
   fs.copyFileSync(realMpv, target)
   fs.chmodSync(target, 0o755)
 
-  const deps = new Map() // basename -> original path
-  const scan = (file) => {
+  const isSystemDep = (dep) => dep.startsWith('/System/') || dep.startsWith('/usr/lib/')
+
+  const getDeps = (file) => {
     let out = ''
     try {
       out = run('otool', ['-L', file])
     } catch {
-      return
+      return []
     }
+    const result = []
     for (const raw of out.split(/\r?\n/).slice(1)) {
       const m = raw.trim().match(/^(\S+)\s+\(compatibility version/)
       if (!m) continue
-      const dep = m[1]
-      if (dep.startsWith('/System/') || dep.startsWith('/usr/lib/') || dep.startsWith('@')) continue
-      const base = path.basename(dep)
-      if (deps.has(base)) continue
-      if (!fs.existsSync(dep)) continue
+      if (isSystemDep(m[1])) continue
+      result.push(m[1])
+    }
+    return result
+  }
+
+  const getRpaths = (file) => {
+    let out = ''
+    try {
+      out = run('otool', ['-l', file])
+    } catch {
+      return []
+    }
+    const rpaths = []
+    const lines = out.split(/\r?\n/)
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].trim() !== 'cmd LC_RPATH') continue
+      for (let j = i + 1; j < Math.min(i + 5, lines.length); j++) {
+        const m = lines[j].trim().match(/^path\s+(.+?)(?:\s+\(offset\s+\d+\))?$/)
+        if (m) {
+          rpaths.push(m[1])
+          break
+        }
+      }
+    }
+    return rpaths
+  }
+
+  const exeDir = path.dirname(realMpv)
+  const resolveTokenPath = (token, originFile) => {
+    if (token === '@loader_path') return path.dirname(originFile)
+    if (token.startsWith('@loader_path/')) return path.join(path.dirname(originFile), token.slice('@loader_path/'.length))
+    if (token === '@executable_path') return exeDir
+    if (token.startsWith('@executable_path/')) return path.join(exeDir, token.slice('@executable_path/'.length))
+    return token
+  }
+
+  // Directories searched when resolving @rpath dependencies.
+  const searchDirs = new Set()
+  const addDir = (d) => {
+    if (!d) return
+    try {
+      if (fs.statSync(d).isDirectory()) searchDirs.add(path.normalize(d))
+    } catch {
+      // keep going
+    }
+  }
+  addDir(path.dirname(realMpv))
+  addDir(path.dirname(sysMpv))
+  for (const d of ['/opt/homebrew/lib', '/usr/local/lib', '/opt/homebrew/libexec', '/usr/local/libexec']) addDir(d)
+  for (const prefix of ['/opt/homebrew/opt', '/usr/local/opt']) {
+    try {
+      for (const ent of fs.readdirSync(prefix, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue
+        addDir(path.join(prefix, ent.name, 'lib'))
+        addDir(path.join(prefix, ent.name, 'libexec'))
+      }
+    } catch {
+      // prefix missing
+    }
+  }
+
+  const isFile = (p) => {
+    try {
+      return fs.statSync(p).isFile()
+    } catch {
+      return false
+    }
+  }
+
+  const resolveDep = (dep, originFile, rpaths) => {
+    const base = path.posix.basename(dep)
+    const origDir = path.dirname(originFile)
+    const candidates = []
+    if (dep.startsWith('/')) {
+      candidates.push(dep)
+    } else if (dep.startsWith('@rpath/')) {
+      const rel = dep.slice('@rpath/'.length)
+      for (const rp of rpaths) {
+        const dir = resolveTokenPath(rp, originFile)
+        candidates.push(path.join(dir, rel), path.join(dir, base))
+      }
+      for (const dir of searchDirs) candidates.push(path.join(dir, rel), path.join(dir, base))
+      candidates.push(path.join(origDir, base), path.join(libDir, base))
+    } else if (dep.startsWith('@loader_path/')) {
+      const rel = dep.slice('@loader_path/'.length)
+      candidates.push(path.join(origDir, rel), path.join(path.dirname(originFile), base), path.join(libDir, base))
+    } else if (dep.startsWith('@executable_path/')) {
+      const rel = dep.slice('@executable_path/'.length)
+      candidates.push(path.join(exeDir, rel), path.join(exeDir, base), path.join(libDir, base))
+    } else {
+      // Unknown relative form: try relative to the referring file and common dirs
+      candidates.push(path.join(origDir, dep), path.join(libDir, base))
+      for (const dir of searchDirs) candidates.push(path.join(dir, base))
+    }
+    if (dep.startsWith('@')) {
+      for (const dir of searchDirs) candidates.push(path.join(dir, base))
+    }
+    for (const c of candidates) {
+      if (isFile(c)) return c
+    }
+    return null
+  }
+
+  // Map bundled basename -> { bundled, original }
+  const libs = new Map()
+  const scanned = new Set()
+
+  const scanEntry = (entry) => {
+    if (scanned.has(entry.bundled)) return
+    scanned.add(entry.bundled)
+    const rpaths = getRpaths(entry.original)
+    for (const rp of rpaths) addDir(resolveTokenPath(rp, entry.original))
+    for (const dep of getDeps(entry.original)) {
+      const base = path.posix.basename(dep)
+      if (base === path.basename(entry.bundled)) continue
+      let resolved = resolveDep(dep, entry.original, rpaths)
+      if (!resolved) {
+        const already = path.join(libDir, base)
+        if (isFile(already)) resolved = already
+      }
+      if (!resolved) {
+        warn(`未找到 macOS 依赖 ${dep}（来自 ${path.basename(entry.original)}）`)
+        continue
+      }
+      // Reuse an already bundled library (e.g. via @loader_path/lib/...)
+      const existing = libs.get(base)
+      if (existing) {
+        scanEntry(existing)
+        continue
+      }
       const dest = path.join(libDir, base)
       try {
-        fs.copyFileSync(fs.realpathSync(dep), dest)
-        deps.set(base, dep)
-        scan(dest)
+        fs.copyFileSync(fs.realpathSync(resolved), dest)
+        const item = { bundled: dest, original: resolved }
+        libs.set(base, item)
+        scanEntry(item)
       } catch (err) {
         warn(`复制 dylib ${base} 失败：${err.message}`)
       }
     }
   }
-  scan(target)
+  scanEntry({ bundled: target, original: realMpv })
 
-  const rewrite = (file, prefix) => {
-    let out = ''
-    try {
-      out = run('otool', ['-L', file])
-    } catch {
-      return
-    }
-    for (const raw of out.split(/\r?\n/).slice(1)) {
-      const m = raw.trim().match(/^(\S+)\s+\(compatibility version/)
-      if (!m) continue
-      const dep = m[1]
-      if (dep.startsWith('/System/') || dep.startsWith('/usr/lib/') || dep.startsWith('@')) continue
-      const base = path.basename(dep)
-      if (base === path.basename(file)) continue
-      if (!deps.has(base)) continue
+  const rewrite = (entry, prefix) => {
+    for (const dep of getDeps(entry.bundled)) {
+      const base = path.posix.basename(dep)
+      if (base === path.basename(entry.bundled)) continue
+      if (!libs.has(base)) continue
+      const desired = `${prefix}${base}`
+      if (dep === desired) continue
       try {
-        run('install_name_tool', ['-change', dep, `${prefix}${base}`, file])
+        run('install_name_tool', ['-change', dep, desired, entry.bundled])
       } catch (err) {
-        warn(`install_name_tool 修改 ${path.basename(file)} 失败：${err.message}`)
+        warn(`install_name_tool 修改 ${path.basename(entry.bundled)} 失败：${err.message}`)
       }
     }
   }
-  rewrite(target, '@loader_path/lib/')
-  for (const base of deps.keys()) {
-    const file = path.join(libDir, base)
+
+  rewrite({ bundled: target, original: realMpv }, '@loader_path/lib/')
+  for (const [base, entry] of libs) {
     try {
-      run('install_name_tool', ['-id', `@loader_path/${base}`, file])
+      run('install_name_tool', ['-id', `@loader_path/${base}`, entry.bundled])
     } catch {
       // ignore
     }
-    rewrite(file, '@loader_path/')
+    rewrite(entry, '@loader_path/')
   }
-  for (const file of [target, ...[...deps.keys()].map((b) => path.join(libDir, b))]) {
+
+  for (const file of [target, ...[...libs.values()].map((x) => x.bundled)]) {
     try {
-      run('codesign', ['--force', '--sign', '-', file])
+      run('codesign', ['--force', '--sign', '-', '--timestamp=none', file])
     } catch {
       // ad-hoc signing is best effort
     }
   }
 
   const env = { ...process.env, DYLD_LIBRARY_PATH: libDir + (process.env.DYLD_LIBRARY_PATH ? `:${process.env.DYLD_LIBRARY_PATH}` : '') }
-  const versionLine = run(target, ['--version'], { env }).split(/\r?\n/)[0] ?? ''
-  log(`darwin-${arch}: 已打包 ${versionLine} + ${deps.size} 个 dylib → ${path.relative(ROOT, outDir)}`)
+  const versionLine = run(target, ['--version'], { env, stdio: ['ignore', 'pipe', 'pipe'] }).split(/\r?\n/)[0] ?? ''
+  log(`darwin-${arch}: 已打包 ${versionLine} + ${libs.size} 个 dylib → ${path.relative(ROOT, outDir)}`)
   return true
 }
 
