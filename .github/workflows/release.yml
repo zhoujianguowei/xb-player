@@ -2,8 +2,8 @@ name: Build and Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - 'release/**'
   workflow_dispatch:
     inputs:
       tag:
@@ -14,11 +14,38 @@ on:
 permissions:
   contents: write
 
-env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-
 jobs:
+  meta:
+    name: Resolve release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - id: resolve
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            # 分支 release/v0.1.0 -> Release tag v0.1.0
+            BRANCH="${GITHUB_REF_NAME}"
+            case "$BRANCH" in
+              release/*) TAG="${BRANCH#release/}" ;;
+              *)
+                echo "仅 release/* 分支支持自动发布，当前分支：$BRANCH" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          if [ -z "$TAG" ]; then
+            echo "无法解析 Release tag" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG"
+
   build:
+    needs: meta
     name: Build ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -96,7 +123,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ env.RELEASE_TAG }}
+          TAG: ${{ needs.meta.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
           files=()

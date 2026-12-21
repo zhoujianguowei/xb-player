@@ -303,7 +303,13 @@ ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
 
 仓库内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在 Linux / Windows / macOS（Apple Silicon，macos-15）三种 GitHub 托管 runner 上分别构建并上传安装包到 GitHub Releases：
 
-- **自动触发**：推送形如 `v0.1.0` 的 tag（`git tag v0.1.0 && git push origin v0.1.0`），工作流会构建并发布 `v0.1.0` Release
+- **自动触发**：只有推送到 `release/**` 形式的分支（如 `release/v0.1.0`）才会触发构建，其他分支和 tag 推送不会触发；Release tag 由分支名去掉 `release/` 前缀得到（`release/v0.1.0` → `v0.1.0`）：
+
+  ```bash
+  git checkout -b release/v0.1.0
+  git push origin release/v0.1.0
+  ```
+
 - **手动触发**：在 GitHub 仓库的 Actions 页面选择 “Build and Release” → Run workflow，填写 `tag`（如 `v0.1.0`）即可重新生成/覆盖发布
 - **发布产物**：
   - Linux：`XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb`
