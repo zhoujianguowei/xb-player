@@ -1,0 +1,413 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import type { MpvEvent, MpvTick } from '../shared/types'
+import { getMpvEnv } from './mpvBinary'
+
+interface PendingRequest {
+  resolve: (value: any) => void
+  reject: (err: Error) => void
+  timer: NodeJS.Timeout
+}
+
+const OBSERVED_PROPERTIES: Array<[number, string]> = [
+  [1, 'pause'],
+  [2, 'volume'],
+  [3, 'mute'],
+  [4, 'duration'],
+  [5, 'speed'],
+  [6, 'track-list'],
+  [7, 'sid'],
+  [8, 'aid'],
+  [9, 'media-title'],
+  [10, 'path'],
+  [11, 'video-params'],
+  [12, 'audio-params'],
+  [13, 'metadata'],
+  [14, 'sub-visibility'],
+  [15, 'sub-delay'],
+  [16, 'hwdec-current'],
+  [17, 'file-format']
+]
+
+const TICK_INTERVAL_MS = 200
+const COMMAND_TIMEOUT_MS = 15000
+
+export interface MpvStartOptions {
+  mpvPath: string
+  wid: string | null
+  hwdec: boolean
+  extraArgs?: string[]
+}
+
+export class MpvController {
+  onEvent: ((ev: MpvEvent) => void) | null = null
+  onTick: ((tick: MpvTick) => void) | null = null
+
+  private proc: ChildProcess | null = null
+  private socket: net.Socket | null = null
+  private sockPath = ''
+  private readBuffer = ''
+  private connected = false
+  private fileLoaded = false
+  private reqId = 0
+  private pending = new Map<number, PendingRequest>()
+  private tickTimer: NodeJS.Timeout | null = null
+  private tickBusy = false
+  private cachedDuration: number | null = null
+  private stopping = false
+  private recentLogs: string[] = []
+
+  get isConnected(): boolean {
+    return this.connected
+  }
+
+  /** Wait until the IPC socket is connected (used to avoid races right after startup). */
+  async waitConnected(timeoutMs = 8000): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (!this.connected) {
+      if (this.stopping) throw new Error('mpv 已退出')
+      if (Date.now() > deadline) throw new Error('mpv 未连接')
+      await new Promise((r) => setTimeout(r, 30))
+    }
+  }
+
+  async start(opts: MpvStartOptions): Promise<void> {
+    this.sockPath = this.makeSocketPath()
+    this.cleanupSocketFile()
+    const args: string[] = [
+      '--no-config',
+      '--idle=yes',
+      `--input-ipc-server=${this.sockPath}`,
+      '--no-terminal',
+      '--input-default-bindings=no',
+      '--input-vo-keyboard=no',
+      '--osc=no',
+      '--osd-level=0',
+      '--osd-on-seek=no',
+      '--force-window=yes',
+      '--keep-open=no',
+      '--no-resume-playback',
+      '--save-position-on-quit=no',
+      '--sub-auto=no',
+      '--audio-display=no',
+      '--load-scripts=no',
+      '--msg-level=all=warn',
+      `--hwdec=${opts.hwdec ? 'auto-safe' : 'no'}`
+    ]
+    if (opts.wid) args.push(`--wid=${opts.wid}`)
+    if (opts.extraArgs) args.push(...opts.extraArgs)
+
+    let proc: ChildProcess
+    try {
+      proc = spawn(opts.mpvPath, args, {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        windowsHide: true,
+        env: getMpvEnv(opts.mpvPath)
+      })
+    } catch (err) {
+      this.emit({ type: 'process-error', message: `无法启动 mpv：${(err as Error).message}` })
+      throw err
+    }
+    this.proc = proc
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString()
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue
+        this.recentLogs.push(line)
+        if (this.recentLogs.length > 80) this.recentLogs.shift()
+      }
+    })
+    proc.on('error', (err) => {
+      this.emit({ type: 'process-error', message: `mpv 进程错误：${err.message}` })
+    })
+    proc.on('exit', (code) => {
+      const wasStopping = this.stopping
+      this.connected = false
+      this.fileLoaded = false
+      this.stopTick()
+      this.rejectAllPending(new Error('mpv 进程已退出'))
+      this.socket?.destroy()
+      this.socket = null
+      this.cleanupSocketFile()
+      if (!wasStopping) this.emit({ type: 'process-exit', code })
+    })
+
+    await this.connectWithRetry()
+    for (const [id, name] of OBSERVED_PROPERTIES) {
+      try {
+        await this.command(['observe_property', id, name])
+      } catch (err) {
+        console.warn(`[mpv] observe_property ${name} failed:`, (err as Error).message)
+      }
+    }
+    this.startTick()
+  }
+
+  private makeSocketPath(): string {
+    if (process.platform === 'win32') {
+      return `\\\\.\\pipe\\thunder-player-mpv-${process.pid}`
+    }
+    return path.join(os.tmpdir(), `thunder-player-mpv-${process.pid}.sock`)
+  }
+
+  private cleanupSocketFile(): void {
+    if (process.platform === 'win32' || !this.sockPath) return
+    try {
+      if (fs.existsSync(this.sockPath)) fs.unlinkSync(this.sockPath)
+    } catch {
+      // ignore
+    }
+  }
+
+  private async connectWithRetry(): Promise<void> {
+    const deadline = Date.now() + 8000
+    let lastError: Error | null = null
+    while (Date.now() < deadline) {
+      if (!this.proc || this.proc.exitCode != null) break
+      try {
+        await this.connectOnce()
+        return
+      } catch (err) {
+        lastError = err as Error
+        await new Promise((r) => setTimeout(r, 60))
+      }
+    }
+    throw new Error(`无法连接 mpv IPC：${lastError?.message ?? '超时'}`)
+  }
+
+  private connectOnce(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const sock = net.createConnection(this.sockPath)
+      let settled = false
+      const onError = (err: Error) => {
+        sock.destroy()
+        if (!settled) {
+          settled = true
+          reject(err)
+        }
+      }
+      sock.once('error', onError)
+      sock.once('connect', () => {
+        settled = true
+        sock.removeListener('error', onError)
+        this.socket = sock
+        this.connected = true
+        this.readBuffer = ''
+        sock.setEncoding('utf8')
+        sock.on('data', (chunk: string) => this.onData(chunk))
+        sock.on('error', (err) => {
+          console.warn('[mpv] IPC socket error:', err.message)
+        })
+        sock.on('close', () => {
+          this.connected = false
+        })
+        resolve()
+      })
+    })
+  }
+
+  private onData(chunk: string): void {
+    this.readBuffer += chunk
+    let idx: number
+    while ((idx = this.readBuffer.indexOf('\n')) >= 0) {
+      const line = this.readBuffer.slice(0, idx).trim()
+      this.readBuffer = this.readBuffer.slice(idx + 1)
+      if (line) this.onLine(line)
+    }
+  }
+
+  private onLine(line: string): void {
+    let msg: any
+    try {
+      msg = JSON.parse(line)
+    } catch {
+      return
+    }
+    if (msg.request_id != null) {
+      const pending = this.pending.get(msg.request_id)
+      if (!pending) return
+      this.pending.delete(msg.request_id)
+      clearTimeout(pending.timer)
+      if (msg.error && msg.error !== 'success') pending.reject(new Error(String(msg.error)))
+      else pending.resolve(msg.data)
+      return
+    }
+    if (msg.event) this.handleEvent(msg)
+  }
+
+  private handleEvent(msg: any): void {
+    switch (msg.event) {
+      case 'property-change': {
+        if (msg.name === 'duration' && typeof msg.data === 'number') this.cachedDuration = msg.data
+        if (msg.name === 'path' && !msg.data) this.fileLoaded = false
+        this.emit({ type: 'property', name: String(msg.name ?? ''), value: msg.data })
+        break
+      }
+      case 'start-file': {
+        this.fileLoaded = false
+        this.cachedDuration = null
+        this.emit({ type: 'start-file' })
+        break
+      }
+      case 'file-loaded': {
+        this.fileLoaded = true
+        this.emit({ type: 'file-loaded' })
+        // mpv only emits property-change when values differ, so refresh key props explicitly for each new file.
+        void this.refreshKeyProperties()
+        break
+      }
+      case 'end-file': {
+        this.fileLoaded = false
+        const ev: MpvEvent = {
+          type: 'end-file',
+          reason: String(msg.reason ?? ''),
+          error: msg.error ? String(msg.error) : undefined
+        }
+        this.emit(ev)
+        break
+      }
+      case 'seek':
+        this.emit({ type: 'seek' })
+        break
+      case 'playback-restart':
+        this.emit({ type: 'playback-restart' })
+        break
+      case 'shutdown':
+        this.emit({ type: 'shutdown' })
+        break
+      default:
+        break
+    }
+  }
+
+  private async refreshKeyProperties(): Promise<void> {
+    const names = ['pause', 'duration', 'speed', 'sid', 'aid', 'volume', 'mute', 'track-list', 'sub-visibility', 'sub-delay']
+    for (const name of names) {
+      try {
+        const value = await this.getProperty(name)
+        if (name === 'duration' && typeof value === 'number') this.cachedDuration = value
+        this.emit({ type: 'property', name, value })
+      } catch {
+        // property may be unavailable for the current file
+      }
+    }
+  }
+
+  private emit(ev: MpvEvent): void {
+    try {
+      this.onEvent?.(ev)
+    } catch (err) {
+      console.error('[mpv] event handler error:', err)
+    }
+  }
+
+  command(cmd: unknown[]): Promise<any> {
+    return new Promise((resolve, reject) => {
+      if (!this.socket || !this.connected) {
+        reject(new Error('mpv 未连接'))
+        return
+      }
+      const id = ++this.reqId
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`mpv 命令超时：${String(cmd[0])}`))
+      }, COMMAND_TIMEOUT_MS)
+      this.pending.set(id, { resolve, reject, timer })
+      try {
+        this.socket.write(`${JSON.stringify({ command: cmd, request_id: id })}\n`)
+      } catch (err) {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        reject(err as Error)
+      }
+    })
+  }
+
+  async setProperty(name: string, value: unknown): Promise<void> {
+    await this.command(['set_property', name, value])
+  }
+
+  async getProperty(name: string): Promise<unknown> {
+    return this.command(['get_property', name])
+  }
+
+  async loadFile(filePath: string): Promise<void> {
+    await this.command(['loadfile', filePath, 'replace'])
+  }
+
+  async stopPlayback(): Promise<void> {
+    try {
+      await this.command(['stop'])
+    } catch {
+      // ignore
+    }
+  }
+
+  getRecentLogs(): string[] {
+    return [...this.recentLogs]
+  }
+
+  private startTick(): void {
+    this.stopTick()
+    this.tickTimer = setInterval(() => {
+      if (!this.connected || !this.fileLoaded || this.tickBusy) return
+      this.tickBusy = true
+      this.getProperty('time-pos')
+        .then((tp) => {
+          this.onTick?.({
+            timePos: typeof tp === 'number' && Number.isFinite(tp) ? tp : null,
+            duration: this.cachedDuration
+          })
+        })
+        .catch(() => {
+          this.onTick?.({ timePos: null, duration: this.cachedDuration })
+        })
+        .finally(() => {
+          this.tickBusy = false
+        })
+    }, TICK_INTERVAL_MS)
+  }
+
+  private stopTick(): void {
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer)
+      this.tickTimer = null
+    }
+  }
+
+  private rejectAllPending(err: Error): void {
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer)
+      p.reject(err)
+    }
+    this.pending.clear()
+  }
+
+  /** Synchronously terminate mpv (used during app quit). */
+  killNow(): void {
+    this.stopping = true
+    this.stopTick()
+    try {
+      if (this.socket && this.connected) {
+        this.socket.write(`${JSON.stringify({ command: ['quit'] })}\n`)
+      }
+    } catch {
+      // ignore
+    }
+    const proc = this.proc
+    this.proc = null
+    if (proc && proc.exitCode == null) {
+      try {
+        proc.kill()
+      } catch {
+        // ignore
+      }
+    }
+    this.socket?.destroy()
+    this.socket = null
+    this.cleanupSocketFile()
+  }
+}

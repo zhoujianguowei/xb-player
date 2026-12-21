@@ -1,0 +1,344 @@
+#!/usr/bin/env node
+/**
+ * Bundle the mpv playback core into resources/bin/<platform>-<arch>/ so that
+ * packaged builds are self-contained and end users do not need to install mpv.
+ *
+ * Usage:
+ *   node scripts/prepare-mpv.mjs [--platform=linux|win32|darwin] [--arch=x64|arm64] [--force]
+ *
+ * Behaviour:
+ *   - linux (native host):  copies the system mpv plus all non-glibc shared libraries into
+ *                           resources/bin/linux-<arch>/{mpv,lib/*.so*}
+ *   - win32:                on Windows copies mpv.exe from PATH; on other hosts tries to download
+ *                           the latest shinchiro/mpv-winbuild-cmake build from GitHub (needs 7z)
+ *   - darwin (native mac):  copies Homebrew/system mpv and its dylibs (rewrites install names)
+ *
+ * If a platform cannot be prepared automatically a warning is printed and packaging continues
+ * (the app will fall back to a system mpv at runtime, or you can place mpv manually).
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const argv = process.argv.slice(2)
+
+function option(name, fallback) {
+  const eq = argv.find((a) => a.startsWith(`--${name}=`))
+  if (eq) return eq.slice(name.length + 3)
+  const i = argv.indexOf(`--${name}`)
+  if (i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--')) return argv[i + 1]
+  return fallback
+}
+const hasFlag = (name) => argv.includes(`--${name}`)
+
+const platform = option('platform', process.platform)
+const arch = option('arch', process.arch === 'arm64' ? 'arm64' : 'x64')
+const force = hasFlag('force')
+const exeName = platform === 'win32' ? 'mpv.exe' : 'mpv'
+const outDir = path.join(ROOT, 'resources', 'bin', `${platform}-${arch}`)
+const target = path.join(outDir, exeName)
+
+const log = (...a) => console.log('[prepare-mpv]', ...a)
+const warn = (...a) => console.warn('[prepare-mpv]', ...a)
+const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`
+
+function run(cmd, args, opts = {}) {
+  return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, ...opts })
+}
+
+function which(name) {
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
+  for (const d of dirs) {
+    const p = path.join(d, name)
+    try {
+      if (fs.statSync(p).isFile()) return p
+    } catch {
+      // keep looking
+    }
+  }
+  return null
+}
+
+function listFiles(dir) {
+  const out = []
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name)
+    if (ent.isDirectory()) out.push(...listFiles(full))
+    else out.push(full)
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Linux: copy mpv + every non-glibc shared library listed by ldd into lib/
+// ---------------------------------------------------------------------------
+const GLIBC_LIBS = new Set([
+  'libc.so.6',
+  'libm.so.6',
+  'libdl.so.2',
+  'libpthread.so.0',
+  'librt.so.1',
+  'libresolv.so.2',
+  'libutil.so.1',
+  'libanl.so.1',
+  'libnss_files.so.2',
+  'libnss_dns.so.2'
+])
+
+function bundleLinux() {
+  if (process.platform !== 'linux' || process.arch !== arch) {
+    warn(`当前主机为 ${process.platform}-${process.arch}，无法自动准备 linux-${arch} 的 mpv。`)
+    warn(`请手动把 mpv 放到 resources/bin/${platform}-${arch}/mpv（如需动态库可放在同目录 lib/ 下）。`)
+    return false
+  }
+  const sysMpv = which('mpv') || (fs.existsSync('/usr/bin/mpv') ? '/usr/bin/mpv' : null)
+  if (!sysMpv) {
+    warn('系统中没有找到 mpv。请先安装 mpv（如 sudo apt install mpv）后重新运行本脚本。')
+    return false
+  }
+  const realMpv = fs.realpathSync(sysMpv)
+  fs.rmSync(outDir, { recursive: true, force: true })
+  const libDir = path.join(outDir, 'lib')
+  fs.mkdirSync(libDir, { recursive: true })
+  fs.copyFileSync(realMpv, target)
+  fs.chmodSync(target, 0o755)
+
+  let lddOut
+  try {
+    lddOut = run('ldd', [realMpv])
+  } catch (err) {
+    throw new Error(`ldd 执行失败：${err.message}`)
+  }
+
+  const copied = new Set()
+  let bytes = 0
+  for (const raw of lddOut.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('linux-vdso') || line.includes('statically linked') || line.includes('not a dynamic executable')) {
+      continue
+    }
+    if (line.includes('=> not found')) {
+      throw new Error(`系统 mpv 缺少动态库：${line}`)
+    }
+    let name
+    let resolved
+    let m = line.match(/^(\S+)\s+=>\s+(\S+)\s+\(0x/)
+    if (m) {
+      name = m[1]
+      resolved = m[2]
+    } else {
+      m = line.match(/^(\/\S+)\s+\(0x/)
+      if (!m) continue
+      resolved = m[1]
+      name = path.basename(resolved)
+    }
+    if (!path.isAbsolute(resolved)) continue
+    if (/^ld-linux/.test(name) || /^ld-linux/.test(path.basename(resolved))) continue
+    if (GLIBC_LIBS.has(name) || GLIBC_LIBS.has(path.basename(resolved))) continue
+    if (copied.has(name)) continue
+    copied.add(name)
+    try {
+      const dest = path.join(libDir, name)
+      fs.copyFileSync(fs.realpathSync(resolved), dest)
+      bytes += fs.statSync(dest).size
+    } catch (err) {
+      warn(`复制动态库 ${name} 失败：${err.message}`)
+    }
+  }
+
+  // Sanity check: run the bundled binary with its bundled libraries.
+  const env = { ...process.env, LD_LIBRARY_PATH: libDir + (process.env.LD_LIBRARY_PATH ? `:${process.env.LD_LIBRARY_PATH}` : '') }
+  const versionLine = run(target, ['--version'], { env }).split(/\r?\n/)[0] ?? ''
+  log(`linux-${arch}: 已打包 ${versionLine} + ${copied.size} 个动态库（${mb(bytes)}）→ ${path.relative(ROOT, outDir)}`)
+  return true
+}
+
+// ---------------------------------------------------------------------------
+// Windows: copy local mpv.exe or download shinchiro's build from GitHub
+// ---------------------------------------------------------------------------
+async function fetchBuffer(url) {
+  const res = await fetch(url, { headers: { 'User-Agent': 'thunder-player-mpv-bundler' }, redirect: 'follow', signal: AbortSignal.timeout(180000) })
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`)
+  return Buffer.from(await res.arrayBuffer())
+}
+
+async function bundleWindows() {
+  if (process.platform === 'win32' && process.arch === arch) {
+    const sysMpv = which('mpv.exe')
+    if (sysMpv) {
+      fs.rmSync(outDir, { recursive: true, force: true })
+      fs.mkdirSync(outDir, { recursive: true })
+      fs.copyFileSync(fs.realpathSync(sysMpv), target)
+      // Copy DLLs next to the system mpv.exe if it is a shared build.
+      const srcDir = path.dirname(fs.realpathSync(sysMpv))
+      let count = 0
+      for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+        if (ent.isFile() && /\.(dll|exe)$/i.test(ent.name) && ent.name.toLowerCase() !== 'mpv.exe') {
+          fs.copyFileSync(path.join(srcDir, ent.name), path.join(outDir, ent.name))
+          count++
+        }
+      }
+      log(`win32-${arch}: 已从系统 PATH 复制 mpv.exe（附带 ${count} 个文件）→ ${path.relative(ROOT, outDir)}`)
+      return true
+    }
+  }
+
+  const override = process.env.MPV_WIN_URL
+  let asset = null
+  let url = override || ''
+  if (!url) {
+    const apiUrl = 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
+    const rel = JSON.parse((await fetchBuffer(apiUrl)).toString('utf8'))
+    const re = arch === 'arm64' ? /^mpv-aarch64-.*\.7z$/i : /^mpv-x86_64-.*\.7z$/i
+    asset = (rel.assets || []).find((a) => re.test(a.name) && !a.name.startsWith('mpv-dev') && !/-v3-/.test(a.name))
+    if (!asset) throw new Error('未在 shinchiro/mpv-winbuild-cmake 最新版本中找到 Windows mpv 构建产物')
+    url = asset.browser_download_url
+  }
+  log(`win32-${arch}: 从 GitHub 下载 ${asset?.name || url}（${asset ? mb(asset.size) : '?'}）...`)
+  const archiveBuf = await fetchBuffer(url)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-mpv-win-'))
+  try {
+    const archive = path.join(tmp, 'mpv.7z')
+    fs.writeFileSync(archive, archiveBuf)
+    const sevenZip = which('7z') || which('7za') || which('7z.exe') || which('7za.exe')
+    if (!sevenZip) throw new Error('解压 Windows mpv 压缩包需要 7z / 7za，请安装 7-Zip 后重试，或手动把 mpv.exe 放到 resources/bin/win32-' + arch + '/')
+    const extractDir = path.join(tmp, 'extract')
+    fs.mkdirSync(extractDir, { recursive: true })
+    run(sevenZip, ['x', '-y', `-o${extractDir}`, archive], { timeout: 300000 })
+    const mpvExe = listFiles(extractDir).find((f) => path.basename(f).toLowerCase() === 'mpv.exe')
+    if (!mpvExe) throw new Error('压缩包中没有找到 mpv.exe')
+    const srcDir = path.dirname(mpvExe)
+    fs.rmSync(outDir, { recursive: true, force: true })
+    fs.mkdirSync(outDir, { recursive: true })
+    fs.copyFileSync(mpvExe, target)
+    let count = 0
+    for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (ent.isFile() && ent.name.toLowerCase() !== 'mpv.exe' && /\.(dll|exe)$/i.test(ent.name)) {
+        fs.copyFileSync(path.join(srcDir, ent.name), path.join(outDir, ent.name))
+        count++
+      }
+    }
+    log(`win32-${arch}: 已打包 mpv.exe（附带 ${count} 个文件）→ ${path.relative(ROOT, outDir)}`)
+    return true
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// macOS: copy Homebrew/system mpv + dylibs and rewrite install names
+// ---------------------------------------------------------------------------
+function bundleMac() {
+  if (process.platform !== 'darwin' || process.arch !== arch) {
+    warn(`当前主机为 ${process.platform}-${process.arch}，无法自动准备 darwin-${arch} 的 mpv。`)
+    warn('在 macOS 上先执行 brew install mpv 后重新运行本脚本即可自动打包；或手动放置 resources/bin/darwin-' + arch + '/mpv')
+    return false
+  }
+  const sysMpv = which('mpv') || ['/opt/homebrew/bin/mpv', '/usr/local/bin/mpv'].find((p) => fs.existsSync(p))
+  if (!sysMpv) {
+    warn('系统中没有找到 mpv，请先执行 brew install mpv，或手动放置 resources/bin/darwin-' + arch + '/mpv')
+    return false
+  }
+  const realMpv = fs.realpathSync(sysMpv)
+  fs.rmSync(outDir, { recursive: true, force: true })
+  const libDir = path.join(outDir, 'lib')
+  fs.mkdirSync(libDir, { recursive: true })
+  fs.copyFileSync(realMpv, target)
+  fs.chmodSync(target, 0o755)
+
+  const deps = new Map() // basename -> original path
+  const scan = (file) => {
+    let out = ''
+    try {
+      out = run('otool', ['-L', file])
+    } catch {
+      return
+    }
+    for (const raw of out.split(/\r?\n/).slice(1)) {
+      const m = raw.trim().match(/^(\S+)\s+\(compatibility version/)
+      if (!m) continue
+      const dep = m[1]
+      if (dep.startsWith('/System/') || dep.startsWith('/usr/lib/') || dep.startsWith('@')) continue
+      const base = path.basename(dep)
+      if (deps.has(base)) continue
+      if (!fs.existsSync(dep)) continue
+      const dest = path.join(libDir, base)
+      try {
+        fs.copyFileSync(fs.realpathSync(dep), dest)
+        deps.set(base, dep)
+        scan(dest)
+      } catch (err) {
+        warn(`复制 dylib ${base} 失败：${err.message}`)
+      }
+    }
+  }
+  scan(target)
+
+  const rewrite = (file, prefix) => {
+    let out = ''
+    try {
+      out = run('otool', ['-L', file])
+    } catch {
+      return
+    }
+    for (const raw of out.split(/\r?\n/).slice(1)) {
+      const m = raw.trim().match(/^(\S+)\s+\(compatibility version/)
+      if (!m) continue
+      const dep = m[1]
+      if (dep.startsWith('/System/') || dep.startsWith('/usr/lib/') || dep.startsWith('@')) continue
+      const base = path.basename(dep)
+      if (base === path.basename(file)) continue
+      if (!deps.has(base)) continue
+      try {
+        run('install_name_tool', ['-change', dep, `${prefix}${base}`, file])
+      } catch (err) {
+        warn(`install_name_tool 修改 ${path.basename(file)} 失败：${err.message}`)
+      }
+    }
+  }
+  rewrite(target, '@loader_path/lib/')
+  for (const base of deps.keys()) {
+    const file = path.join(libDir, base)
+    try {
+      run('install_name_tool', ['-id', `@loader_path/${base}`, file])
+    } catch {
+      // ignore
+    }
+    rewrite(file, '@loader_path/')
+  }
+  for (const file of [target, ...[...deps.keys()].map((b) => path.join(libDir, b))]) {
+    try {
+      run('codesign', ['--force', '--sign', '-', file])
+    } catch {
+      // ad-hoc signing is best effort
+    }
+  }
+
+  const env = { ...process.env, DYLD_LIBRARY_PATH: libDir + (process.env.DYLD_LIBRARY_PATH ? `:${process.env.DYLD_LIBRARY_PATH}` : '') }
+  const versionLine = run(target, ['--version'], { env }).split(/\r?\n/)[0] ?? ''
+  log(`darwin-${arch}: 已打包 ${versionLine} + ${deps.size} 个 dylib → ${path.relative(ROOT, outDir)}`)
+  return true
+}
+
+// ---------------------------------------------------------------------------
+async function main() {
+  const existing = fs.existsSync(target) && fs.statSync(target).size > 0
+  if (existing && !force) {
+    log(`${platform}-${arch}: 已存在 ${path.relative(ROOT, target)}，跳过（使用 --force 可重新生成）`)
+    return
+  }
+  try {
+    if (platform === 'linux') bundleLinux()
+    else if (platform === 'win32') await bundleWindows()
+    else if (platform === 'darwin') bundleMac()
+    else warn(`不支持的平台：${platform}`)
+  } catch (err) {
+    warn(`自动准备 ${platform}-${arch} 的 mpv 失败：${err instanceof Error ? err.message : String(err)}`)
+    warn('打包仍会继续；运行时会回退到系统 PATH 中的 mpv。也可以手动把 mpv 放到 ' + path.relative(ROOT, outDir) + '/')
+  }
+}
+
+await main()

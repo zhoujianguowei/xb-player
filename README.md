@@ -1,0 +1,207 @@
+# 小白影音（P0）
+
+**小白影音**是一个跨平台 PC 视频播放器（Windows / macOS / Linux），界面与交互参考[迅雷影音](https://video.xunlei.com/pc)，基于 **Electron 45 + React 19 + TypeScript + mpv**。
+
+当前实现范围为 **P0**：
+
+- 全格式流畅播放（由 mpv 播放内核解码，支持 MP4 / MKV / AVI / MOV / WMV / FLV / RMVB / TS / WebM 等）
+- 打开单个剧集文件时自动解析同目录剧集并写入播放列表，自然排序、自动连播、上一集/下一集
+- 字幕搜索与加载：同名字幕自动匹配、内嵌字幕轨切换、在线搜索（OpenSubtitles、Assrt）
+- 与迅雷影音一致的默认快捷键
+- 中文界面，深色迅雷影音风格：顶部栏、底部播控条、右侧播放列表、左上角黄字提示、右键菜单、设置中心、媒体信息、迷你模式等
+
+> 不包含智能片库、海报墙、网盘、投屏、字幕压制等 P1/P2 功能。
+
+---
+
+## 运行环境
+
+- Node.js `^20.19.0 || >=22.12.0`（仅开发/打包需要；安装包自带 Electron 与 mpv，最终用户无需安装任何依赖）
+- **mpv** 播放内核（0.34+ 已在 Linux 实测；推荐 0.36+）——**随安装包一起分发**：
+  - `npm run pack:*` 之前会自动执行 `scripts/prepare-mpv.mjs`，把 mpv 准备到 `resources/bin/<platform>-<arch>/`，再由 electron-builder 复制进安装包（`resources/bin/`）
+  - Linux：自动复制系统 mpv（先 `sudo apt install mpv`）及其全部非 glibc 动态库到 `resources/bin/linux-x64/{mpv,lib/}`，运行时应用通过 `LD_LIBRARY_PATH` 加载随包动态库
+  - macOS：自动复制 Homebrew mpv 及其 dylib，并用 `install_name_tool` 改写加载路径
+  - Windows：自动从 shinchiro/mpv-winbuild-cmake 下载最新完整构建并解压（需要 `7z`/`7za`，可用环境变量 `MPV_WIN_URL` 指定镜像 URL），或直接复制 PATH 中已有的 `mpv.exe`
+  - 开发模式（未运行 prepare-mpv）会回退到系统 `PATH` 中的 mpv；也可手动把 mpv 放到 `resources/bin/<platform>-<arch>/`，详见 [`resources/bin/README.md`](resources/bin/README.md)
+- Linux 桌面环境需为 **X11 或 XWayland**：mpv 的 `--wid` 原生窗口嵌入依赖 X11，应用启动时已强制 `ozone-platform=x11`（Wayland 会话下会通过 XWayland 运行，需要系统已启用 XWayland）。
+
+## 安装与运行
+
+```bash
+npm install
+
+# 开发（热更新）
+npm run dev
+
+# 构建并启动
+npm run build
+npm start
+
+# 直接运行构建产物
+./node_modules/.bin/electron . "/path/to/video.mp4"
+# Linux root / 部分沙箱受限环境可加 --no-sandbox
+```
+
+### Linux 本地用户级安装（推荐）
+
+```bash
+# 一条命令：准备随包 mpv → 构建 → 生成 release/linux-unpacked → 安装到当前用户目录
+npm run install:local
+```
+
+安装脚本 `scripts/install-linux.mjs` 不需要 root 权限，会安装：
+
+| 内容 | 位置 |
+| --- | --- |
+| 程序本体（含随包 mpv 与 Electron） | `~/.local/opt/thunder-player/` |
+| 终端启动器 | `~/.local/bin/thunder-player`（别名 `xiaobai-player`，指向同一个启动器） |
+| 桌面图标 | `~/.local/share/icons/hicolor/512x512/apps/thunder-player.png` |
+| 桌面入口（应用菜单显示“小白影音”） | `~/.local/share/applications/thunder-player.desktop` |
+
+安装后可在应用菜单中搜索“**小白影音**”，或在终端运行：
+
+```bash
+thunder-player "/path/to/video.mp4"
+# 或
+xiaobai-player "/path/to/video.mp4"
+```
+
+卸载：`node scripts/install-linux.mjs --uninstall`（仅移除程序与启动器，配置和播放记录保留在 `~/.config/小白影音`）。
+
+## 测试与检查
+
+```bash
+npm run typecheck   # 主进程 + 渲染进程 TypeScript 检查
+npm test            # 47 个单元测试：剧集解析、目录扫描、字幕编码/压缩包/local、在线字幕源、状态持久化
+```
+
+## 快捷键（迅雷影音默认键位）
+
+| 功能 | 快捷键 |
+| --- | --- |
+| 播放 / 暂停 | `空格` |
+| 快进 / 快退（默认 5 秒，可在设置中调整） | `→` / `←` |
+| 快进 / 快退 30 秒（可在设置中调整） | `Ctrl+→` / `Ctrl+←` |
+| 暂停时逐帧步进 / 步退（需在 设置 → 播放 中开启） | 暂停时 `→` / `←` |
+| 音量加 / 减（默认 5%，可在设置中调整） | `↑` / `↓` |
+| 静音切换 | `M`（或 `Ctrl+M`） |
+| 加速 / 减速播放（±0.1x） | `Ctrl+↑` / `Ctrl+↓` |
+| 常用倍速 1 / 2 / 3（默认 1x / 1.5x / 2x，可自定义） | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| 进入 / 退出全屏 | `Enter`（或 `Ctrl+Enter`、双击画面） |
+| 退出全屏 / 关闭弹层 | `Esc` |
+| 上一集 / 下一集 | `PageUp` / `PageDown` |
+| 截图（默认包含字幕，可设置保存目录与是否含字幕） | `F8` |
+| 系统设置 | `F2` |
+| 窗口置顶 | `F11` |
+| 打开文件 | `Ctrl+O` |
+| 停止 | `Ctrl+S` |
+| 调节音量 | 鼠标滚轮 |
+
+其他鼠标交互：
+
+- 单击画面：播放 / 暂停（延迟 220ms 以区分双击）
+- 双击画面：全屏 / 退出全屏（迷你模式下双击恢复窗口）
+- 右键画面：打开上下文菜单（打开文件、添加到列表、播放模式、音轨、字幕、截图、媒体信息、置顶、迷你模式、设置等）
+- 顶部栏空白处按住拖动窗口；窗口边缘 8 个方向可拖拽缩放；双击标题栏最大化 / 还原
+
+## 功能说明
+
+### 剧集自动解析与播放列表
+
+打开单个剧集文件（如 `神雕侠侣-02.mp4`）时，会自动扫描同目录视频并解析出同一部剧的所有剧集，写入右侧播放列表并自然排序（2 < 10）：
+
+- 支持中文/英文集数：`第12集`、`第2季 第03集`、`十二`、`EP05`、`E05`、`S01E02`、`1x02`、`CD1`、`[02]`、`标题-02`、`标题02` 等
+- 自动清理年份、分辨率（1080p/4K）、来源（WEB-DL/BluRay）、编码（x264/H.265）、字幕组/发布组等噪音
+- 同一集有多个清晰度版本时自动去重（优先当前打开文件的质量、其次分辨率、再其次文件大小）
+- 自动排除预告 / 花絮 / 样片（`预告`、`花絮`、`sample`、`trailer` 等）
+- 播放结束自动下一集（顺序播放 / 列表循环 / 单个循环），播完最后一集停止
+- 记录播放进度，重新打开或重启后从上次位置继续播放；接近结尾（最后 5 秒内）视为已看完并清除进度
+- 支持把视频、文件夹、字幕文件拖放到窗口；`Ctrl+O` 打开文件；欢迎页支持「打开文件 / 打开文件夹」与「最近播放」
+
+可在 **设置 → 常规** 中关闭“自动添加相似文件到播放列表”“播完自动播放下一集”“记住播放进度”。
+
+### 字幕
+
+- **本地字幕**：自动发现同目录同名字幕（`视频名.srt`、`视频名.zh-cn.ass`、`视频名.chs&eng.srt`、`视频名.idx+sub` 等），按 设置 → 字幕 中的语言偏好排序并自动加载；也可以从字幕菜单或右键菜单手动加载任意本地字幕文件
+- **编码自动转换**：所有外部/下载字幕都会自动检测编码（UTF-8 / UTF-8 BOM / UTF-16LE / UTF-16BE / GBK / GB18030 / Big5 等）并转为无 BOM 的 UTF-8 后缓存加载，彻底避免乱码
+- **压缩包**：在线下载为 zip 时自动解压并挑选字幕后缀最合适的文件（支持 VobSub `.idx/.sub` 配对）；rar / 7z 会给出明确提示，请手动下载
+- **内嵌字幕轨**：底部字幕按钮可切换内嵌/外挂字幕轨、隐藏字幕、调整字幕延迟（±0.5s）等
+- **字幕样式**：设置 → 字幕 中可调整字体大小、颜色、描边粗细、显示位置、默认延迟
+- **在线字幕**：
+  - **OpenSubtitles**（REST API）：在 [OpenSubtitles Consumers](https://www.opensubtitles.com/en/consumers) 注册并创建 API Consumer 获取 **API Key**；可选填写账号密码以提高每日下载配额
+  - **Assrt 伪射手**：在 [assrt.net](https://assrt.net/user/register.xml) 注册后在用户面板获取 **API Token**（免费，20 次/分钟）
+  - 在 **设置 → 字幕 → 在线字幕源** 填入密钥并保存，回到字幕弹窗（底部字幕按钮 → 在线搜索字幕… 或右键 → 字幕 → 在线搜索字幕…）点击「搜索」即可；结果会按语言偏好、集数匹配度、下载量排序，点击「下载并加载」自动转 UTF-8 并加载
+  - 未配置密钥时会显示引导与获取链接；密钥无效 / 配额超限 / 网络错误均会显示中文友好提示
+  - 开启“在线智能字幕匹配”后，视频没有本地字幕时会自动查询匹配的在线字幕，查到后在左上角显示黄字提示，点击打开字幕弹窗选择
+  - 字幕服务由 [assrt.net](https://assrt.net) 与 OpenSubtitles 提供
+
+### 播放与界面
+
+- 音量、静音、倍速、音轨、字幕、播放模式（顺序播放 / 列表循环 / 单个循环）
+- 进度条悬停显示时间、点击/拖动跳转
+- `F8` 截图：默认保存到 `~/图片/小白影音`（可在 设置 → 常规 修改目录与是否包含字幕），成功后左上角黄字提示，点击可打开所在目录
+- 播放列表：点击切换剧集、移除单条、清空列表、添加文件、折叠/展开
+- 迷你模式：顶部栏「画中画」按钮或右键菜单 → 迷你模式；小窗置顶播放，鼠标悬停显示迷你播控条，可退出恢复原窗口大小
+- 窗口置顶 `F11`、最大化/还原、无边框拖拽与 8 向缩放
+- 左上角黄字提示与点击反馈、中央 OSD（播放/暂停/快进快退秒数/音量/倍速/置顶/全屏切换等）
+
+## 数据存储
+
+- 配置、播放列表会话、播放进度：`state.json`
+  - Linux：`~/.config/小白影音/state.json`
+  - macOS：`~/Library/Application Support/小白影音/state.json`
+  - Windows：`%APPDATA%\小白影音\state.json`
+- 字幕缓存（UTF-8 转换后的字幕）：`<userData>/subtitle-cache/`
+- 设置中的字幕源密钥仅保存在本机 `state.json`，不会上传到除对应字幕服务之外的任何地方
+
+## 架构
+
+```
+src/
+  main/                        主进程
+    index.ts                   IPC 注册、单实例、外部文件打开、启动流程
+    windows.ts                 主窗口（透明无边框承载 mpv）+ 透明 overlay UI 窗口、全屏/最大化/迷你/拖动/缩放/焦点转发
+    mpv.ts                     mpv 进程与 JSON IPC 控制（属性观察、200ms 进度 tick、事件）
+    mpvBinary.ts               mpv 可执行文件定位、随包库路径环境变量（LD_LIBRARY_PATH / DYLD_LIBRARY_PATH）与版本探测
+    store.ts                   自写 AppStore（settings/session/progress 持久化与校验）
+    playlist/
+      episodeParser.ts         剧集文件名解析与标题归一化
+      scanner.ts               同目录剧集扫描、排序、去重
+    subtitles/
+      encoding.ts              字幕编码检测与 UTF-8 转换
+      archive.ts               zip 字幕提取 / rar·7z 识别
+      locals.ts                本地同名字幕匹配与语言猜测
+      language.ts              语言规范化与排序
+      service.ts               字幕聚合搜索、下载、缓存、本地发现
+      providers/               opensubtitles.ts、assrt.ts
+  preload/index.ts             contextBridge 暴露 window.api
+  renderer/src/                React 界面（zustand 状态、组件、样式、快捷键）
+  shared/                      主进程/渲染进程共享类型与 IPC 通道
+tests/                         vitest 单元测试（47 个）
+resources/bin/                 随包 mpv 目录（由 scripts/prepare-mpv.mjs 生成，见其 README）
+scripts/                       prepare-mpv.mjs（随包 mpv 准备）、install-linux.mjs（用户级安装）
+build/                         应用图标（icon.png / icon.ico）
+electron-builder.yml          多平台打包配置
+```
+
+**窗口方案**：主窗口为透明无边框 `BrowserWindow`，mpv 通过 `--wid` 将视频渲染到主窗口的原生子窗口；前景 UI 由透明的 overlay `BrowserWindow` 承载，叠在 mpv 之上，所有鼠标/键盘交互、弹窗、右键菜单均在 overlay 中完成。Linux 下 mpv 嵌入依赖 X11，且透明的 overlay 作为独立顶层窗口管理，通过焦点与置顶状态保持在视频窗口之上（并在全屏时与主窗口同步进入/退出全屏，以覆盖顶部面板、避免工作区约束导致的 54px 偏移）；Windows/macOS 下 overlay 作为主窗口的子窗口。Linux 下当播放器失去焦点且未开启置顶/迷你模式时，overlay 会隐藏并清除 ABOVE 状态，使整个播放器像普通窗口一样退到其他应用后面；重新获得焦点（点击任务栏/程序坞、Alt+Tab 或点击视频窗口）时先提升视频窗口再重新显示 overlay，避免出现“控件悬浮在最上层、视频内容却被其他窗口遮挡”的问题。
+
+## 打包分发
+
+```bash
+npm run pack:linux        # AppImage + deb → release/（内嵌随包 mpv）
+npm run pack:linux:dir    # 仅生成解包目录 release/linux-unpacked（内嵌随包 mpv）
+npm run pack:win          # NSIS 安装包 → release/
+npm run pack:mac          # dmg（当前架构）→ release/
+npm run install:local     # Linux 打包（dir）并安装到当前用户 ~/.local
+npm run prepare-mpv -- --force   # 重新生成当前平台的 resources/bin/<platform>-<arch>/
+```
+
+- 打包配置见 [`electron-builder.yml`](electron-builder.yml)；图标为 `build/icon.png`（512×512）与 `build/icon.ico`
+- 每个 `pack:*` 脚本都会先执行 `scripts/prepare-mpv.mjs`，把当前平台/架构的 mpv 放进 `resources/bin/<platform>-<arch>/`，通过 `extraResources` 复制到安装包的 `resources/bin/`；应用启动时优先使用包内 mpv（`process.resourcesPath/bin/<platform>-<arch>/mpv[.exe]`），并把同目录 `lib/` 加入 `LD_LIBRARY_PATH`（Linux）或 `DYLD_LIBRARY_PATH`（macOS）。已存在时默认跳过，`--force` 可强制重新生成
+- 自动准备失败（例如 Windows 上下载受限或缺少 7z）时打包仍会继续，运行时回退到系统 `PATH` 中的 mpv；也可以手动把 mpv 放到 `resources/bin/<platform>-<arch>/`（目录约定见 [`resources/bin/README.md`](resources/bin/README.md)）
+- Linux 的 AppImage / deb 由 `electron-builder` 生成到 `release/`；本项目开发机上已验证 `release/linux-unpacked` 与用户级安装；`pack:win` / `pack:mac` 的产物文件名前缀为 `XiaobaiPlayer-`
+- **跨平台说明**：
+  - 本项目在 Linux X11（GNOME，3840×2160 @2x 缩放）环境下完成开发与实机验证；
+  - Windows / macOS 的窗口嵌入与打包流程未在开发机上实测。由于 mpv 使用 `--wid` 嵌入，Windows 上由 mpv 创建子窗口、macOS 上 mpv 使用 `--wid` 的嵌入行为可能与 X11 略有差异；如遇嵌入或打包问题，可优先检查 `src/main/windows.ts` 中 overlay 的父子窗口与全屏逻辑，以及 `resources/bin` 中的 mpv 是否与目标架构匹配
+  - **mpv 采用 GPLv2+ 许可**：随包分发 mpv 时需遵守 GPL 相关义务（详见 `resources/bin/README.md`）

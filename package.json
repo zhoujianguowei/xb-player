@@ -1,0 +1,49 @@
+{
+  "name": "thunder-player",
+  "version": "0.1.0",
+  "description": "Cross-platform PC video player (Xunlei Video style) powered by mpv",
+  "main": "./out/main/index.js",
+  "author": {
+    "name": "小白影音",
+    "email": "xiaobai-player@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepare-mpv": "node scripts/prepare-mpv.mjs",
+    "pack:linux": "node scripts/prepare-mpv.mjs --platform linux && electron-vite build && electron-builder --linux",
+    "pack:linux:dir": "node scripts/prepare-mpv.mjs --platform linux && electron-vite build && electron-builder --linux dir",
+    "pack:win": "node scripts/prepare-mpv.mjs --platform win32 && electron-vite build && electron-builder --win",
+    "pack:mac": "node scripts/prepare-mpv.mjs --platform darwin && electron-vite build && electron-builder --mac",
+    "install:local": "npm run pack:linux:dir && node scripts/install-linux.mjs"
+  },
+  "dependencies": {
+    "adm-zip": "^0.6.1",
+    "chardet": "^2.1.0",
+    "iconv-lite": "^0.7.0",
+    "lucide-react": "^0.562.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.8",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "homepage": "https://github.com/xiaobai-player/xiaobai-player"
+}

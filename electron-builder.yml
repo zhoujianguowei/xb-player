@@ -1,0 +1,60 @@
+appId: com.xiaobai.player
+productName: 小白影音
+copyright: Copyright © 2026 小白影音
+
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - out/**/*
+  - package.json
+  - "!**/*.map"
+
+asar: true
+
+# Bundled mpv binaries: resources/bin/<platform>-<arch>/mpv[.exe]
+# are copied to <resources>/bin/<platform>-<arch>/mpv[.exe] in the packaged app.
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - "**/*"
+
+linux:
+  target:
+    - AppImage
+    - deb
+  icon: build/icon.png
+  executableName: thunder-player
+  category: AudioVideo
+  synopsis: 跨平台 PC 视频播放器
+  description: 基于 mpv 的跨平台视频播放器，支持全格式播放、同目录剧集自动连播与字幕搜索加载。
+  artifactName: XiaobaiPlayer-${version}-${arch}.${ext}
+  desktop:
+    entry:
+      Name: 小白影音
+      Comment: 全格式视频播放器
+      Categories: AudioVideo;Video;Player;
+      StartupWMClass: thunder-player
+      StartupNotify: "true"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: XiaobaiPlayer-${version}-setup.${ext}
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: 小白影音
+
+mac:
+  target:
+    - dmg
+  icon: build/icon.png
+  category: public.app-category.video
+  artifactName: XiaobaiPlayer-${version}-${arch}.${ext}

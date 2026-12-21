@@ -1,0 +1,10 @@
+node_modules/
+out/
+release/
+dist/
+*.tsbuildinfo
+.DS_Store
+
+# Bundled mpv binaries are platform specific and large; see resources/bin/README.md
+resources/bin/*/*
+!resources/bin/README.md
