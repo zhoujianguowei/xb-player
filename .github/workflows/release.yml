@@ -224,7 +224,7 @@ jobs:
           echo "已上传资产:"
           printf '%s\n' "$ASSET_NAMES"
           for pattern in '\.AppImage$' '\.deb$' '\.exe$' '-arm64\.dmg$' '-x64\.dmg$'; do
-            printf '%s\n' "$ASSET_NAMES" | grep -Eq "$pattern" || { echo "缺少安装包类型: $pattern"; exit 1; }
+            printf '%s\n' "$ASSET_NAMES" | grep -Eq -- "$pattern" || { echo "缺少安装包类型: $pattern"; exit 1; }
           done
 
           # 每次发版只保留本次 Release：删除除本次草稿外的所有历史 Release（含 draft）
