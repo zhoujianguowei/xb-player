@@ -59,6 +59,19 @@ export function resolveMpvBinary(): ResolvedBinary {
  */
 export function getMpvEnv(bin: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base }
+  if (process.platform === 'win32') {
+    // Windows mpv.exe imports vulkan-1.dll. Electron bundles it next to its own
+    // executable; prepend that directory to PATH so mpv starts on Windows machines
+    // that do not have a system-wide Vulkan loader installed.
+    const appDir = path.dirname(process.execPath)
+    const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH'
+    const existing = env[pathKey]
+    const parts = existing ? existing.split(path.delimiter) : []
+    if (!parts.some((p) => p.toLowerCase() === appDir.toLowerCase())) {
+      env[pathKey] = existing ? `${appDir}${path.delimiter}${existing}` : appDir
+    }
+    return env
+  }
   if (process.platform !== 'linux' && process.platform !== 'darwin') return env
   const binDir = path.dirname(bin)
   const libDir = path.join(binDir, 'lib')

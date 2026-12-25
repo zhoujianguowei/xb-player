@@ -39,6 +39,7 @@ export interface MpvStartOptions {
   mpvPath: string
   wid: string | null
   hwdec: boolean
+  logFile?: string
   extraArgs?: string[]
 }
 
@@ -59,22 +60,83 @@ export class MpvController {
   private cachedDuration: number | null = null
   private stopping = false
   private recentLogs: string[] = []
+  private exited = false
+  private exitCode: number | null = null
+  private spawnError: Error | null = null
+  private logFile = ''
 
   get isConnected(): boolean {
     return this.connected
   }
 
   /** Wait until the IPC socket is connected (used to avoid races right after startup). */
-  async waitConnected(timeoutMs = 8000): Promise<void> {
+  async waitConnected(timeoutMs = 15000): Promise<void> {
     const deadline = Date.now() + timeoutMs
     while (!this.connected) {
       if (this.stopping) throw new Error('mpv 已退出')
-      if (Date.now() > deadline) throw new Error('mpv 未连接')
+      if (this.spawnError) {
+        throw new Error(this.describeFailure(`mpv 启动失败：${this.spawnError.message}`))
+      }
+      if (this.exited || (this.proc && this.proc.exitCode != null)) {
+        const code = this.exitCode ?? this.proc?.exitCode
+        throw new Error(this.describeFailure(`mpv 进程已退出（退出码 ${code ?? '未知'}）`))
+      }
+      if (Date.now() > deadline) throw new Error(this.describeFailure('mpv 未连接（启动超时）'))
       await new Promise((r) => setTimeout(r, 30))
     }
   }
 
+  /** Build a concise diagnostic summary from the mpv log (falls back to captured stderr). */
+  private describeFailure(base: string): string {
+    let lines: string[] = []
+    if (this.logFile) {
+      try {
+        const stat = fs.statSync(this.logFile)
+        const size = Math.min(stat.size, 32 * 1024)
+        if (size > 0) {
+          const fd = fs.openSync(this.logFile, 'r')
+          try {
+            const buf = Buffer.alloc(size)
+            fs.readSync(fd, buf, 0, size, stat.size - size)
+            lines = buf
+              .toString('utf8')
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean)
+          } finally {
+            fs.closeSync(fd)
+          }
+        }
+      } catch {
+        // log file may not exist yet
+      }
+    }
+    if (!lines.length) lines = this.recentLogs
+    const important = lines.filter((l) => /\[(e|f)\]|error|fail|cannot|couldn't|exited/i.test(l))
+    const picked = (important.length ? important.slice(-3) : lines.slice(-3)).map((l) =>
+      l.replace(/^\[[^\]]*\]\[[^\]]*\](?:\[[^\]]*\])?\s*/, '').trim()
+    )
+    const detail = picked.join('；').slice(0, 300)
+    if (detail) console.warn(`[mpv] ${base}：${detail}${this.logFile ? `（${this.logFile}）` : ''}`)
+    return detail ? `${base}：${detail}` : base
+  }
+
   async start(opts: MpvStartOptions): Promise<void> {
+    this.stopping = false
+    this.connected = false
+    this.exited = false
+    this.exitCode = null
+    this.spawnError = null
+    this.recentLogs = []
+    this.logFile = opts.logFile || ''
+    if (this.logFile) {
+      try {
+        fs.mkdirSync(path.dirname(this.logFile), { recursive: true })
+        fs.writeFileSync(this.logFile, '')
+      } catch {
+        this.logFile = ''
+      }
+    }
     this.sockPath = this.makeSocketPath()
     this.cleanupSocketFile()
     const args: string[] = [
@@ -87,7 +149,10 @@ export class MpvController {
       '--osc=no',
       '--osd-level=0',
       '--osd-on-seek=no',
-      '--force-window=yes',
+      // Do NOT use --force-window=yes here: it makes mpv create the VO during idle startup.
+      // On systems whose GPU driver cannot initialize D3D11/GPU contexts (notably some VMs),
+      // that fatal error makes mpv exit before the IPC socket connects, which surfaces as
+      // "mpv 未连接" and prevents playback entirely. Let the VO initialize on first playback.
       '--keep-open=no',
       '--no-resume-playback',
       '--save-position-on-quit=no',
@@ -97,6 +162,7 @@ export class MpvController {
       '--msg-level=all=warn',
       `--hwdec=${opts.hwdec ? 'auto-safe' : 'no'}`
     ]
+    if (this.logFile) args.push(`--log-file=${this.logFile}`)
     if (opts.wid) args.push(`--wid=${opts.wid}`)
     // Electron runs on X11/XWayland on Linux; force mpv's X11 GPU context so it does not
     // fall back to EGL/VDPAU probing on systems where auto-detection is unreliable.
@@ -108,11 +174,16 @@ export class MpvController {
       proc = spawn(opts.mpvPath, args, {
         stdio: ['ignore', 'ignore', 'pipe'],
         windowsHide: true,
+        // On Windows mpv.exe statically imports vulkan-1.dll. Electron ships that loader
+        // next to its own executable, so run mpv from the app directory as a fallback DLL
+        // search path (also added to PATH by getMpvEnv) for machines without a system copy.
+        cwd: process.platform === 'win32' ? path.dirname(process.execPath) : undefined,
         env: getMpvEnv(opts.mpvPath)
       })
     } catch (err) {
-      this.emit({ type: 'process-error', message: `无法启动 mpv：${(err as Error).message}` })
-      throw err
+      const message = `无法启动 mpv：${(err as Error).message}`
+      this.emit({ type: 'process-error', message })
+      throw new Error(message)
     }
     this.proc = proc
     proc.stderr?.on('data', (chunk: Buffer) => {
@@ -124,10 +195,14 @@ export class MpvController {
       }
     })
     proc.on('error', (err) => {
+      this.spawnError = err
+      this.connected = false
       this.emit({ type: 'process-error', message: `mpv 进程错误：${err.message}` })
     })
-    proc.on('exit', (code) => {
+    proc.on('exit', (code, signal) => {
       const wasStopping = this.stopping
+      this.exited = true
+      this.exitCode = code
       this.connected = false
       this.fileLoaded = false
       this.stopTick()
@@ -135,7 +210,11 @@ export class MpvController {
       this.socket?.destroy()
       this.socket = null
       this.cleanupSocketFile()
-      if (!wasStopping) this.emit({ type: 'process-exit', code })
+      if (!wasStopping) {
+        const base = `mpv 进程意外退出（退出码 ${code ?? '未知'}${signal ? `，信号 ${signal}` : ''}）`
+        console.warn(`[mpv] ${base}`)
+        this.emit({ type: 'process-exit', code })
+      }
     })
 
     await this.connectWithRetry()
@@ -151,9 +230,9 @@ export class MpvController {
 
   private makeSocketPath(): string {
     if (process.platform === 'win32') {
-      return `\\\\.\\pipe\\thunder-player-mpv-${process.pid}`
+      return `\\\\.\\pipe\\xiaobai-player-mpv-${process.pid}`
     }
-    return path.join(os.tmpdir(), `thunder-player-mpv-${process.pid}.sock`)
+    return path.join(os.tmpdir(), `xiaobai-player-mpv-${process.pid}.sock`)
   }
 
   private cleanupSocketFile(): void {
@@ -166,10 +245,10 @@ export class MpvController {
   }
 
   private async connectWithRetry(): Promise<void> {
-    const deadline = Date.now() + 8000
+    const deadline = Date.now() + 15000
     let lastError: Error | null = null
     while (Date.now() < deadline) {
-      if (!this.proc || this.proc.exitCode != null) break
+      if (this.spawnError || this.exited || !this.proc || this.proc.exitCode != null) break
       try {
         await this.connectOnce()
         return
@@ -178,7 +257,16 @@ export class MpvController {
         await new Promise((r) => setTimeout(r, 60))
       }
     }
-    throw new Error(`无法连接 mpv IPC：${lastError?.message ?? '超时'}`)
+    let reason: string
+    if (this.spawnError) {
+      reason = `mpv 启动失败：${this.spawnError.message}`
+    } else if (this.exited || (this.proc && this.proc.exitCode != null)) {
+      const code = this.exitCode ?? this.proc?.exitCode
+      reason = `mpv 进程已退出（退出码 ${code ?? '未知'}）`
+    } else {
+      reason = `无法连接 mpv IPC：${lastError?.message ?? '超时'}`
+    }
+    throw new Error(this.describeFailure(reason))
   }
 
   private connectOnce(): Promise<void> {
@@ -264,10 +352,11 @@ export class MpvController {
       }
       case 'end-file': {
         this.fileLoaded = false
+        const fileError = msg.file_error ?? msg.error
         const ev: MpvEvent = {
           type: 'end-file',
           reason: String(msg.reason ?? ''),
-          error: msg.error ? String(msg.error) : undefined
+          error: fileError ? String(fileError) : undefined
         }
         this.emit(ev)
         break

@@ -1,5 +1,5 @@
 {
-  "name": "thunder-player",
+  "name": "xiaobai-player",
   "version": "0.1.0",
   "description": "小白影音：基于 mpv 的跨平台视频播放器，支持全格式播放、剧集自动连播与本地字幕匹配",
   "main": "./out/main/index.js",

@@ -183,20 +183,23 @@ function registerIpc(): void {
   })
 
   // ---- mpv ----
-  ipcMain.handle(IPC.MPV_COMMAND, async (_e, cmd: unknown[]) => {
+  const ensureMpv = async (): Promise<MpvController> => {
     if (!mpv) throw new Error('播放内核尚未初始化')
+    if (mpvStartupError && !mpv.isConnected) throw new Error(mpvStartupError)
     await mpv.waitConnected()
-    return mpv.command(Array.isArray(cmd) ? cmd : [])
+    return mpv
+  }
+  ipcMain.handle(IPC.MPV_COMMAND, async (_e, cmd: unknown[]) => {
+    const controller = await ensureMpv()
+    return controller.command(Array.isArray(cmd) ? cmd : [])
   })
   ipcMain.handle(IPC.MPV_SET_PROPERTY, async (_e, name: string, value: unknown) => {
-    if (!mpv) throw new Error('播放内核尚未初始化')
-    await mpv.waitConnected()
-    return mpv.setProperty(String(name), value)
+    const controller = await ensureMpv()
+    return controller.setProperty(String(name), value)
   })
   ipcMain.handle(IPC.MPV_GET_PROPERTY, async (_e, name: string) => {
-    if (!mpv) throw new Error('播放内核尚未初始化')
-    await mpv.waitConnected()
-    return mpv.getProperty(String(name))
+    const controller = await ensureMpv()
+    return controller.getProperty(String(name))
   })
 
   // ---- app ----
@@ -217,10 +220,6 @@ function registerIpc(): void {
     windows?.emitState()
     flushPendingFiles()
     for (const msg of queuedMessages.splice(0)) windows?.send(msg.channel, msg.payload)
-    if (mpvStartupError) {
-      const ev: MpvEvent = { type: 'process-error', message: mpvStartupError }
-      windows?.send(IPC.MPV_EVENT, ev)
-    }
   })
 
   // ---- screenshot ----
@@ -286,7 +285,8 @@ async function onReady(): Promise<void> {
     await mpv.start({
       mpvPath,
       wid: windows.getWid(),
-      hwdec: store.settings.hwdec
+      hwdec: store.settings.hwdec,
+      logFile: path.join(app.getPath('userData'), 'mpv.log')
     })
   } catch (err) {
     mpvStartupError = `无法启动播放内核 mpv（${mpvPath}）：${(err as Error).message}`

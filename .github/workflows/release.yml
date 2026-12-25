@@ -176,6 +176,7 @@ jobs:
             win32-x64)
               MPV_BIN=release/win-unpacked/resources/bin/win32-x64/mpv.exe
               test -f "$MPV_BIN"
+              test -f "$(dirname "$MPV_BIN")/vulkan-1.dll"
               "$MPV_BIN" --version | head -n 1
               "$MPV_BIN" --no-config --vd=help | grep -q 'libdav1d'
               ;;

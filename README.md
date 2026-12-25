@@ -19,7 +19,7 @@
   - `npm run pack:*` 之前会自动执行 `scripts/prepare-mpv.mjs`，把 mpv 准备到 `resources/bin/<platform>-<arch>/`，再由 electron-builder 复制进安装包（`resources/bin/`）
   - Linux：推荐先运行 `npm run build:mpv`（`scripts/build-linux-mpv.sh`），用精简配置编译 FFmpeg 4.4.2（保留解码器/解封装/滤镜，启用 `libdav1d` 支持 AV1 软解，仅启用 PNG 编码器用于截图）与 mpv 0.34.1（开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，保留 Lua 以支持 `--osc`/`--load-scripts` 等选项；关闭 JS 脚本、Wayland、Vulkan、DVD/蓝光、网络等），随包体积约 38 MB（含 `libdav1d`；原系统 mpv 方案约 200+ MB）；运行时应用通过 `LD_LIBRARY_PATH` 加载随包动态库，构建脚本会自动校验 `mpv --version` 与 `libdav1d` 解码器。若未构建精简版，`prepare-mpv` 会回退为复制系统 mpv（`sudo apt install mpv`）及其全部非 glibc 动态库
   - macOS：`prepare-mpv` 优先复制 Homebrew/系统 mpv 的 dylib 并用 `install_name_tool` 改写加载路径；本机没有 mpv 或使用 `--mac-archive`（CI 默认）时，下载 mpv 官方 Release 构建（`mpv-v0.42.0-macos-15-arm.zip` / `mpv-v0.42.0-macos-15-intel.zip`，需 macOS 15+），保留其 `mpv`、`lib/`、`Frameworks/libMoltenVK.dylib` 与 `Resources/vulkan/icd.d/MoltenVK_icd.json` 目录结构；可用 `MPV_MACOS_VERSION` 或 `MPV_MACOS_URL` 覆盖版本与下载地址
-  - Windows：自动从 shinchiro/mpv-winbuild-cmake 下载最新完整构建并解压（需要 `7z`/`7za`，可用环境变量 `MPV_WIN_URL` 指定镜像 URL），或直接复制 PATH 中已有的 `mpv.exe`
+  - Windows：自动从 shinchiro/mpv-winbuild-cmake 下载最新完整构建并解压（需要 `7z`/`7za`，可用环境变量 `MPV_WIN_URL` 指定镜像 URL），或直接复制 PATH 中已有的 `mpv.exe`；运行时从 Electron 安装目录加载其自带的 `vulkan-1.dll`（无需系统预装 Vulkan），若默认 GPU 渲染（`gpu-next`）初始化失败会自动回退到 `gpu` / `direct3d` 兼容渲染
   - 开发模式（未运行 prepare-mpv）会回退到系统 `PATH` 中的 mpv；也可手动把 mpv 放到 `resources/bin/<platform>-<arch>/`，详见 [`resources/bin/README.md`](resources/bin/README.md)
 - Linux 桌面环境需为 **X11 或 XWayland**：mpv 的 `--wid` 原生窗口嵌入依赖 X11，应用启动时已强制 `ozone-platform=x11`（Wayland 会话下会通过 XWayland 运行，需要系统已启用 XWayland），并让 mpv 使用 `--gpu-context=x11` 以避免部分环境下自动 GL 探测失败。
 
@@ -51,10 +51,10 @@ npm run install:local
 
 | 内容 | 位置 |
 | --- | --- |
-| 程序本体（含随包 mpv 与 Electron） | `~/.local/opt/thunder-player/`（内部目录） |
+| 程序本体（含随包 mpv 与 Electron） | `~/.local/opt/xiaobai-player/`（内部目录） |
 | 终端启动器（唯一终端命令） | `~/.local/bin/xiaobai-player` |
-| 桌面图标 | `~/.local/share/icons/hicolor/512x512/apps/thunder-player.png` |
-| 桌面入口（应用菜单显示“小白影音”） | `~/.local/share/applications/thunder-player.desktop` |
+| 桌面图标 | `~/.local/share/icons/hicolor/512x512/apps/xiaobai-player.png` |
+| 桌面入口（应用菜单显示“小白影音”） | `~/.local/share/applications/xiaobai-player.desktop` |
 
 安装后可在应用菜单中搜索“**小白影音**”，或在终端运行（仅需 `xiaobai-player`）：
 
@@ -62,7 +62,7 @@ npm run install:local
 xiaobai-player "/path/to/video.mp4"
 ```
 
-> 重新安装时会自动清理旧版本遗留的 `~/.local/bin/thunder-player` 启动器，终端命令统一使用 `xiaobai-player`。
+> 重新安装时会自动清理旧版本遗留的 `~/.local/bin/thunder-player` 启动器、`~/.local/opt/thunder-player/` 安装目录及旧桌面入口/图标，终端命令统一使用 `xiaobai-player`。
 
 卸载：`node scripts/install-linux.mjs --uninstall`（移除程序、`xiaobai-player` 启动器、桌面入口与图标；配置和播放记录保留在 `~/.config/小白影音`）。
 
@@ -188,7 +188,7 @@ electron-builder.yml          多平台打包配置
 | macOS（Intel） | Intel Mac | `npm run pack:mac` | `XiaobaiPlayer-0.1.0-x64.dmg` |
 | Linux x64 | Linux x64 | `npm run pack:linux` | `XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb` |
 | Linux x64（仅解包目录） | Linux x64 | `npm run pack:linux:dir` | `linux-unpacked/` |
-| Linux x64（用户级安装） | Linux x64 | `npm run install:local` | 安装到 `~/.local/opt/thunder-player/`，终端命令为 `xiaobai-player` |
+| Linux x64（用户级安装） | Linux x64 | `npm run install:local` | 安装到 `~/.local/opt/xiaobai-player/`，终端命令为 `xiaobai-player` |
 
 通用准备与约定：
 
@@ -219,7 +219,7 @@ npm run pack:win
 
 产物：
 
-- `release\XiaobaiPlayer-0.1.0-setup.exe`：NSIS 安装向导，可选择安装目录并创建开始菜单 / 桌面快捷方式（快捷方式名称“小白影音”）
+- `release\XiaobaiPlayer-0.1.0-setup.exe`：NSIS 安装向导，默认按当前用户安装到 `%LOCALAPPDATA%\Programs\xiaobai-player`（安装时可修改），并创建开始菜单 / 桌面快捷方式（快捷方式名称“小白影音”）
 - `release\win-unpacked\`：未压缩的免安装目录，其中 `小白影音.exe` 可直接运行（需连同整个目录一起拷贝，内含 `resources\bin\win32-x64\mpv.exe` 及依赖 DLL）
 
 随包 mpv 准备说明（Windows）：
@@ -233,7 +233,8 @@ $env:MPV_WIN_URL = "https://your-mirror.example/mpv-x86_64.7z"
 npm run pack:win
 ```
 
-4. 如需强制重新生成随包 mpv：
+4. 在 Windows 构建机上，脚本还会把 Electron 自带的 `vulkan-1.dll` 复制到 `resources\bin\win32-x64\`（`mpv.exe` 启动时依赖该 DLL；运行时也会从 Electron 安装目录加载作为兜底）
+5. 如需强制重新生成随包 mpv：
 
 ```powershell
 npm run prepare-mpv -- --platform win32 --arch x64 --force
@@ -242,6 +243,7 @@ npm run prepare-mpv -- --platform win32 --arch x64 --force
 补充说明：
 
 - 当前配置仅生成 x64 的 NSIS 安装包（`electron-builder.yml` 中 `win.target` 为 `nsis`、`arch` 为 `x64`）
+- 默认安装目录名为 `xiaobai-player`；若播放异常，可查看 `%APPDATA%\小白影音\mpv.log` 中的 mpv 日志
 - 建议在 Windows 上构建；在 Linux / macOS 上交叉构建 Windows 安装包需要 Wine 及额外的工具链下载，本项目未验证该路径
 
 ### macOS：生成 .dmg 安装包
@@ -305,7 +307,7 @@ npm run install:local           # 打包（dir）并安装到当前用户 ~/.loc
 - `build:mpv` 使用 FFmpeg 4.4.2（共享库，保留解码器/解封装/滤镜并启用 libdav1d 以支持 AV1 软解，仅启用 PNG 编码器用于截图，关闭网络、除 PNG 截图外的编码器与复用器等）与 mpv 0.34.1（仅 CLI，开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，关闭 JS、Wayland、Vulkan/libplacebo、DVD/蓝光、libarchive、uchardet、JACK/OpenAL/SDL2 等可选组件），编译产物与所需非 glibc 动态库由 `prepare-mpv` 打包到 `resources/bin/linux-x64/{mpv,lib/}`；源码缓存在 `.cache/mpv-build/`
 - 若不运行 `build:mpv` 且系统安装了 `mpv`，`prepare-mpv` 会回退为复制系统 mpv 及其全部非 glibc 动态库（体积约 200+ MB）
 - `pack:linux` 生成 `release/XiaobaiPlayer-0.1.0-x86_64.AppImage`（单文件可执行，内置 mpv，可直接运行）与 `release/XiaobaiPlayer-0.1.0-amd64.deb`（可选）
-- `install:local` 不需要 root，会把程序安装到 `~/.local/opt/thunder-player/` 并写入 `xiaobai-player` 启动器、桌面入口与图标（详见上文“Linux 本地用户级安装”）
+- `install:local` 不需要 root，会把程序安装到 `~/.local/opt/xiaobai-player/` 并写入 `xiaobai-player` 启动器、桌面入口与图标（详见上文“Linux 本地用户级安装”）
 - 若 `electron-builder` 需要下载 Electron 且访问 GitHub 超时，可指定镜像后重试，例如：
 
 ```bash

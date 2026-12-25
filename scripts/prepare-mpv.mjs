@@ -177,9 +177,28 @@ function bundleLinux() {
 // Windows: copy local mpv.exe or download shinchiro's build from GitHub
 // ---------------------------------------------------------------------------
 async function fetchBuffer(url) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'thunder-player-mpv-bundler' }, redirect: 'follow', signal: AbortSignal.timeout(180000) })
+  const res = await fetch(url, { headers: { 'User-Agent': 'xiaobai-player-mpv-bundler' }, redirect: 'follow', signal: AbortSignal.timeout(180000) })
   if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`)
   return Buffer.from(await res.arrayBuffer())
+}
+
+// mpv.exe statically imports vulkan-1.dll. Electron bundles a Vulkan loader next to
+// its executable; when preparing on Windows copy it beside mpv.exe so the bundled
+// mpv works even if the machine has no system-wide vulkan-1.dll (runtime also looks
+// in the Electron app directory as a fallback).
+function copyElectronVulkanLoader() {
+  if (platform !== 'win32') return
+  const dest = path.join(outDir, 'vulkan-1.dll')
+  if (fs.existsSync(dest)) return
+  const src = path.join(ROOT, 'node_modules', 'electron', 'dist', 'vulkan-1.dll')
+  try {
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, dest)
+      log(`win32-${arch}: 已附带 Vulkan 加载器 vulkan-1.dll`)
+    }
+  } catch (err) {
+    warn(`复制 vulkan-1.dll 失败（运行时将从 Electron 目录加载）：${err.message}`)
+  }
 }
 
 async function bundleWindows() {
@@ -198,6 +217,7 @@ async function bundleWindows() {
           count++
         }
       }
+      copyElectronVulkanLoader()
       log(`win32-${arch}: 已从系统 PATH 复制 mpv.exe（附带 ${count} 个文件）→ ${path.relative(ROOT, outDir)}`)
       return true
     }
@@ -216,7 +236,7 @@ async function bundleWindows() {
   }
   log(`win32-${arch}: 从 GitHub 下载 ${asset?.name || url}（${asset ? mb(asset.size) : '?'}）...`)
   const archiveBuf = await fetchBuffer(url)
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-mpv-win-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaobai-mpv-win-'))
   try {
     const archive = path.join(tmp, 'mpv.7z')
     fs.writeFileSync(archive, archiveBuf)
@@ -238,6 +258,7 @@ async function bundleWindows() {
         count++
       }
     }
+    copyElectronVulkanLoader()
     log(`win32-${arch}: 已打包 mpv.exe（附带 ${count} 个文件）→ ${path.relative(ROOT, outDir)}`)
     return true
   } finally {

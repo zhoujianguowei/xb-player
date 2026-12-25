@@ -10,7 +10,7 @@
 - macOS：默认复制 Homebrew/系统 `mpv` 与依赖 dylib（`install_name_tool` 改写加载路径并做 ad-hoc 签名）；未找到本机 mpv 或传入 `--mac-archive` 时下载官方 Release 构建（`mpv-v0.42.0-macos-15-arm.zip` / `mpv-v0.42.0-macos-15-intel.zip`，需 macOS 15+），整理为 `resources/bin/darwin-<arch>/{mpv,lib/,Frameworks/libMoltenVK.dylib,Resources/vulkan/icd.d/MoltenVK_icd.json}`，并用 `MPV_MACOS_VERSION` / `MPV_MACOS_URL` 覆盖版本或地址
 - 已存在时默认跳过；`npm run prepare-mpv -- --force` 可重新生成
 
-应用启动 mpv 时会自动把同目录 `lib/` 加入 `LD_LIBRARY_PATH`（Linux）或 `DYLD_LIBRARY_PATH`（macOS），Windows 的 DLL 与 `mpv.exe` 放在同一目录即可被自动找到。
+应用启动 mpv 时会自动把同目录 `lib/` 加入 `LD_LIBRARY_PATH`（Linux）或 `DYLD_LIBRARY_PATH`（macOS），Windows 的 DLL 与 `mpv.exe` 放在同一目录即可被自动找到；Windows 下还会把 Electron 安装目录加入 `PATH` 并作为 mpv 的工作目录，以便加载 Electron 自带的 `vulkan-1.dll`（`mpv.exe` 启动时依赖该 DLL）。
 
 ## 查找顺序
 

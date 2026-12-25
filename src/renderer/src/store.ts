@@ -170,6 +170,25 @@ let shotHintTimer: ReturnType<typeof setTimeout> | null = null
 let restoreTimer: ReturnType<typeof setTimeout> | null = null
 let seekInFlight = false
 
+// On Windows mpv defaults to vo=gpu-next (D3D11). Some GPU drivers / VMs fail to
+// initialize it; retry the current file with progressively more compatible VOs
+// instead of failing playback. The selected vo property persists for the session.
+const WIN_VO_FALLBACKS = ['gpu', 'direct3d'] as const
+let winVoFallbackIndex = 0
+
+function isVoInitError(error?: string): boolean {
+  return !!error && /video output initialization failed/i.test(error)
+}
+
+function friendlyEndFileError(error?: string): string {
+  if (!error) return '文件损坏或格式不受支持'
+  if (isVoInitError(error)) return '视频画面初始化失败（显卡驱动可能不受支持）'
+  if (/audio output initialization failed/i.test(error)) return '音频输出初始化失败'
+  if (/loading failed/i.test(error)) return '文件加载失败'
+  if (/unrecognized file format/i.test(error)) return '无法识别的文件格式'
+  return error
+}
+
 const defaultWindowState: WindowState = { maximized: false, fullscreen: false, mini: false, alwaysOnTop: false }
 
 const initialSub: SubState = {
@@ -1203,9 +1222,35 @@ export const useAppStore = create<AppStore>()((set, get) => {
             }
           } else if (ev.reason === 'error') {
             const st = get()
+            if (
+              st.info?.platform === 'win32' &&
+              isVoInitError(ev.error) &&
+              winVoFallbackIndex < WIN_VO_FALLBACKS.length
+            ) {
+              const vo = WIN_VO_FALLBACKS[winVoFallbackIndex++]
+              const resumePaused = st.pause
+              const resumePos = st.timePos
+              set({ loaded: false, loading: true, ended: false })
+              void api.mpv
+                .setProperty('vo', vo)
+                .then(() => {
+                  const cur = get()
+                  if (!cur.currentPath || !cur.playlist[cur.currentIndex]) return
+                  playIndexInternal(cur.currentIndex, {
+                    startPaused: resumePaused,
+                    position: resumePos,
+                    resume: false
+                  })
+                })
+                .catch((err: Error) => {
+                  set({ loading: false, loaded: false, pause: true })
+                  get().pushToast('error', `切换视频渲染模式失败：${err.message}`)
+                })
+              break
+            }
             const item = currentItem(st)
             set({ loading: false, loaded: false, pause: true, ended: false })
-            get().pushToast('error', `无法播放 ${item?.name ?? '视频'}：${ev.error || '文件损坏或格式不受支持'}`)
+            get().pushToast('error', `无法播放 ${item?.name ?? '视频'}：${friendlyEndFileError(ev.error)}`)
           }
           break
         }

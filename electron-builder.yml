@@ -32,7 +32,7 @@ linux:
     - AppImage
     - deb
   icon: build/icon.png
-  executableName: thunder-player
+  executableName: xiaobai-player
   category: AudioVideo
   synopsis: 跨平台 PC 视频播放器
   description: 基于 mpv 的跨平台视频播放器，支持全格式播放、同目录剧集自动连播与本地字幕自动匹配加载。
@@ -42,7 +42,7 @@ linux:
       Name: 小白影音
       Comment: 全格式视频播放器
       Categories: AudioVideo;Video;Player;
-      StartupWMClass: thunder-player
+      StartupWMClass: xiaobai-player
       StartupNotify: "true"
 
 win:

@@ -6,10 +6,12 @@
  * `npm run pack:linux:dir`) into the current user's home directory without
  * requiring root:
  *
- *   ~/.local/opt/thunder-player/            application + bundled mpv (internal dir name)
+ *   ~/.local/opt/xiaobai-player/            application + bundled mpv (internal dir name)
  *   ~/.local/bin/xiaobai-player             launcher on PATH (the only user-facing CLI)
- *   ~/.local/share/icons/hicolor/512x512/apps/thunder-player.png
- *   ~/.local/share/applications/thunder-player.desktop
+ *   ~/.local/share/icons/hicolor/512x512/apps/xiaobai-player.png
+ *   ~/.local/share/applications/xiaobai-player.desktop
+ *
+ * Legacy `thunder-player` paths from older builds are cleaned up automatically.
  *
  * Usage:
  *   node scripts/install-linux.mjs [--uninstall]
@@ -23,11 +25,11 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HOME = os.homedir()
 const SRC_DIR = path.join(ROOT, 'release', 'linux-unpacked')
-const APP_ID = 'thunder-player'
+const APP_ID = 'xiaobai-player'
+const LEGACY_APP_IDS = ['thunder-player']
 const INSTALL_DIR = path.join(HOME, '.local', 'opt', APP_ID)
 const BIN_DIR = path.join(HOME, '.local', 'bin')
 const LAUNCHER = path.join(BIN_DIR, 'xiaobai-player')
-const LEGACY_LAUNCHER = path.join(BIN_DIR, APP_ID)
 const DESKTOP_DIR = path.join(HOME, '.local', 'share', 'applications')
 const DESKTOP_FILE = path.join(DESKTOP_DIR, `${APP_ID}.desktop`)
 const ICON_DIR = path.join(HOME, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps')
@@ -53,12 +55,21 @@ function runOptional(cmd, args) {
   }
 }
 
+function cleanupLegacy() {
+  for (const id of LEGACY_APP_IDS) {
+    rmQuiet(path.join(BIN_DIR, id))
+    rmQuiet(path.join(HOME, '.local', 'opt', id))
+    rmQuiet(path.join(DESKTOP_DIR, `${id}.desktop`))
+    rmQuiet(path.join(ICON_DIR, `${id}.png`))
+  }
+}
+
 function uninstall() {
   rmQuiet(INSTALL_DIR)
   rmQuiet(LAUNCHER)
-  rmQuiet(LEGACY_LAUNCHER)
   rmQuiet(DESKTOP_FILE)
   rmQuiet(ICON_FILE)
+  cleanupLegacy()
   runOptional('update-desktop-database', [DESKTOP_DIR])
   runOptional('gtk-update-icon-cache', ['-f', '-t', path.join(HOME, '.local', 'share', 'icons', 'hicolor')])
   log('已卸载用户级安装（配置与播放记录保留在 ~/.config/小白影音）。')
@@ -71,7 +82,7 @@ function install() {
     process.exit(1)
   }
 
-  // 1. Copy the unpacked application into ~/.local/opt/thunder-player
+  // 1. Copy the unpacked application into ~/.local/opt/xiaobai-player
   fs.mkdirSync(path.dirname(INSTALL_DIR), { recursive: true })
   const backup = `${INSTALL_DIR}.old-${Date.now()}`
   if (fs.existsSync(INSTALL_DIR)) fs.renameSync(INSTALL_DIR, backup)
@@ -90,6 +101,7 @@ function install() {
     // ignore
   }
   log(`已安装应用到 ${INSTALL_DIR}`)
+  cleanupLegacy()
 
   // 2. Launcher on PATH. Chromium's SUID sandbox helper cannot be setuid root in a
   //    user-level install, so fall back to --no-sandbox only on systems where
@@ -105,10 +117,9 @@ elif [ -r /proc/sys/kernel/unprivileged_userns_clone ] && [ "$(cat /proc/sys/ker
 fi
 exec "$APP_DIR/${APP_ID}" $NO_SANDBOX "$@"
 `
-  // Remove old launcher/symlink first so a previous `xiaobai-player -> thunder-player`
+  // Remove the old launcher/symlink first so a previous `xiaobai-player -> ...`
   // link cannot be accidentally overwritten through its target.
   rmQuiet(LAUNCHER)
-  rmQuiet(LEGACY_LAUNCHER)
   fs.writeFileSync(LAUNCHER, launcherScript, { mode: 0o755 })
   fs.chmodSync(LAUNCHER, 0o755)
   log(`已创建启动器 ${LAUNCHER}`)
