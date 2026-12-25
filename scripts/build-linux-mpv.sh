@@ -5,9 +5,9 @@
 # resources/bin/linux-x64/{mpv,lib/}.
 #
 # Build dependencies on Ubuntu 22.04 (install before running):
-#   sudo apt-get install -y build-essential pkg-config python3 curl ca-certificates xz-utils \
+#   sudo apt-get install -y build-essential nasm pkg-config python3 curl ca-certificates xz-utils \
 #     libass-dev libfribidi-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev zlib1g-dev \
-#     liblua5.2-dev \
+#     libdav1d-dev liblua5.2-dev \
 #     libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxss-dev \
 #     libgl1-mesa-dev libegl1-mesa-dev \
 #     libasound2-dev libpulse-dev libva-dev libvdpau-dev
@@ -74,8 +74,9 @@ FF_PREFIX="$WORK/ffmpeg-prefix"
 MPV_PREFIX="$WORK/mpv-prefix"
 
 # ---------------------------------------------------------------------------
-# FFmpeg: shared libraries, decoders/demuxers/filters kept, encoders limited
-# to PNG (needed by mpv screenshots), no programs/docs/network/autodetect.
+# FFmpeg: shared libraries, decoders/demuxers/filters kept (including AV1 via
+# libdav1d; FFmpeg 4.4's built-in AV1 decoder is not usable for software decode),
+# encoders limited to PNG (needed by mpv screenshots), no programs/docs/network/autodetect.
 # ---------------------------------------------------------------------------
 log "building FFmpeg ${FFMPEG_VERSION} (${JOBS} jobs)"
 cd "$FF_SRC"
@@ -86,7 +87,7 @@ cd "$FF_SRC"
   --disable-autodetect --disable-network --disable-iconv \
   --disable-encoders --enable-encoder=png \
   --disable-muxers --disable-avdevice --disable-postproc \
-  --enable-zlib --enable-vaapi --enable-vdpau \
+  --enable-zlib --enable-vaapi --enable-vdpau --enable-libdav1d \
   --extra-cflags="-O2"
 make -j"$JOBS"
 make install
@@ -154,5 +155,11 @@ cd "$ROOT"
 MPV_BIN_OVERRIDE="$BUILT_MPV" \
 MPV_EXTRA_LIB_PATH="$FF_PREFIX/lib" \
   node scripts/prepare-mpv.mjs --platform linux --arch x64 --force
+
+# Sanity check: AV1 software decoding (libdav1d) must be available in the bundled mpv.
+if ! LD_LIBRARY_PATH="$ROOT/resources/bin/linux-x64/lib" "$ROOT/resources/bin/linux-x64/mpv" --no-config --vd=help 2>/dev/null | grep -q 'libdav1d'; then
+  echo "[build-linux-mpv] bundled mpv is missing the libdav1d AV1 decoder" >&2
+  exit 1
+fi
 
 log "done: $(du -sh "$ROOT/resources/bin/linux-x64" | cut -f1) total"

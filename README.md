@@ -4,7 +4,7 @@
 
 当前实现范围为 **P0**：
 
-- 全格式流畅播放（由 mpv 播放内核解码，支持 MP4 / MKV / AVI / MOV / WMV / FLV / RMVB / TS / WebM 等）
+- 全格式流畅播放（由 mpv 播放内核解码，支持 MP4 / MKV / AVI / MOV / WMV / FLV / RMVB / TS / WebM 等，覆盖 H.264 / H.265 / VP9 / AV1 与 AAC / Opus 等常见编码）
 - 打开单个剧集文件时自动解析同目录剧集并写入播放列表，自然排序、自动连播、上一集/下一集
 - 本地字幕与内嵌字幕轨：同名字幕自动匹配、手动添加本地字幕、编码自动转换、内嵌字幕轨切换与字幕样式
 - 与迅雷影音一致的默认快捷键
@@ -17,13 +17,13 @@
 ## 运行环境
 
 - Node.js `^20.19.0 || >=22.12.0`（仅开发/打包需要；安装包自带 Electron 与 mpv，最终用户无需安装任何依赖）
-- **mpv** 播放内核（0.34+ 已在 Linux 实测；推荐 0.36+）——**随安装包一起分发**：
+- **mpv** 播放内核（Linux 随包编译 0.34.1，Windows/macOS 随包使用当前 0.42.x 构建）——**随安装包一起分发**：
   - `npm run pack:*` 之前会自动执行 `scripts/prepare-mpv.mjs`，把 mpv 准备到 `resources/bin/<platform>-<arch>/`，再由 electron-builder 复制进安装包（`resources/bin/`）
-  - Linux：推荐先运行 `npm run build:mpv`（`scripts/build-linux-mpv.sh`），用精简配置编译 FFmpeg 4.4.2（仅解码器/解封装/滤镜，PNG 编码器用于截图）与 mpv 0.34.1（X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，仅保留 Lua（用于 `--osc`/`--load-scripts` 等选项）、关闭 JS 脚本、Wayland、Vulkan、DVD/Blu-ray、网络等），随包体积约 36 MB（原系统 mpv 方案约 200+ MB）；运行时应用通过 `LD_LIBRARY_PATH` 加载随包动态库。若未构建精简版，`prepare-mpv` 会回退为复制系统 mpv（`sudo apt install mpv`）及其全部非 glibc 动态库
+  - Linux：推荐先运行 `npm run build:mpv`（`scripts/build-linux-mpv.sh`），用精简配置编译 FFmpeg 4.4.2（保留解码器/解封装/滤镜，启用 `libdav1d` 支持 AV1 软解，仅启用 PNG 编码器用于截图）与 mpv 0.34.1（开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，保留 Lua 以支持 `--osc`/`--load-scripts` 等选项；关闭 JS 脚本、Wayland、Vulkan、DVD/蓝光、网络等），随包体积约 38 MB（含 `libdav1d`；原系统 mpv 方案约 200+ MB）；运行时应用通过 `LD_LIBRARY_PATH` 加载随包动态库，构建脚本会自动校验 `mpv --version` 与 `libdav1d` 解码器。若未构建精简版，`prepare-mpv` 会回退为复制系统 mpv（`sudo apt install mpv`）及其全部非 glibc 动态库
   - macOS：自动复制 Homebrew mpv 及其 dylib，并用 `install_name_tool` 改写加载路径
   - Windows：自动从 shinchiro/mpv-winbuild-cmake 下载最新完整构建并解压（需要 `7z`/`7za`，可用环境变量 `MPV_WIN_URL` 指定镜像 URL），或直接复制 PATH 中已有的 `mpv.exe`
   - 开发模式（未运行 prepare-mpv）会回退到系统 `PATH` 中的 mpv；也可手动把 mpv 放到 `resources/bin/<platform>-<arch>/`，详见 [`resources/bin/README.md`](resources/bin/README.md)
-- Linux 桌面环境需为 **X11 或 XWayland**：mpv 的 `--wid` 原生窗口嵌入依赖 X11，应用启动时已强制 `ozone-platform=x11`（Wayland 会话下会通过 XWayland 运行，需要系统已启用 XWayland）。
+- Linux 桌面环境需为 **X11 或 XWayland**：mpv 的 `--wid` 原生窗口嵌入依赖 X11，应用启动时已强制 `ozone-platform=x11`（Wayland 会话下会通过 XWayland 运行，需要系统已启用 XWayland），并让 mpv 使用 `--gpu-context=x11` 以避免部分环境下自动 GL 探测失败。
 
 ## 安装与运行
 
@@ -53,20 +53,20 @@ npm run install:local
 
 | 内容 | 位置 |
 | --- | --- |
-| 程序本体（含随包 mpv 与 Electron） | `~/.local/opt/thunder-player/` |
-| 终端启动器 | `~/.local/bin/thunder-player`（别名 `xiaobai-player`，指向同一个启动器） |
+| 程序本体（含随包 mpv 与 Electron） | `~/.local/opt/thunder-player/`（内部目录） |
+| 终端启动器（唯一终端命令） | `~/.local/bin/xiaobai-player` |
 | 桌面图标 | `~/.local/share/icons/hicolor/512x512/apps/thunder-player.png` |
 | 桌面入口（应用菜单显示“小白影音”） | `~/.local/share/applications/thunder-player.desktop` |
 
-安装后可在应用菜单中搜索“**小白影音**”，或在终端运行：
+安装后可在应用菜单中搜索“**小白影音**”，或在终端运行（仅需 `xiaobai-player`）：
 
 ```bash
-thunder-player "/path/to/video.mp4"
-# 或
 xiaobai-player "/path/to/video.mp4"
 ```
 
-卸载：`node scripts/install-linux.mjs --uninstall`（仅移除程序与启动器，配置和播放记录保留在 `~/.config/小白影音`）。
+> 重新安装时会自动清理旧版本遗留的 `~/.local/bin/thunder-player` 启动器，终端命令统一使用 `xiaobai-player`。
+
+卸载：`node scripts/install-linux.mjs --uninstall`（移除程序、`xiaobai-player` 启动器、桌面入口与图标；配置和播放记录保留在 `~/.config/小白影音`）。
 
 ## 测试与检查
 
@@ -101,7 +101,7 @@ npm test            # 42 个单元测试：剧集解析、目录扫描、字幕�
 
 - 单击画面：播放 / 暂停（延迟 220ms 以区分双击）
 - 双击画面：全屏 / 退出全屏（迷你模式下双击恢复窗口）
-- 右键画面：打开上下文菜单（打开文件、添加到列表、播放模式、音轨、字幕、截图、媒体信息、置顶、迷你模式、设置等）
+- 右键画面：打开上下文菜单（打开文件、打开文件夹、添加字幕文件、播放/暂停、停止、上一集/下一集、播放模式、音轨、字幕、截图、媒体信息、窗口置顶、迷你模式、设置中心）
 - 顶部栏空白处按住拖动窗口；窗口边缘 8 个方向可拖拽缩放；双击标题栏最大化 / 还原
 
 ## 功能说明
@@ -127,15 +127,16 @@ npm test            # 42 个单元测试：剧集解析、目录扫描、字幕�
 - **压缩包**：添加 zip 字幕包时自动解压并挑选字幕后缀最合适的文件（支持 VobSub `.idx/.sub` 配对）；rar / 7z 会给出明确提示，请先手动解压
 - **内嵌字幕轨**：底部字幕按钮可切换内嵌/外挂字幕轨、隐藏字幕、调整字幕延迟（±0.5s）等
 - **字幕样式**：设置 → 字幕 中可调整字体大小、颜色、描边粗细、显示位置、默认延迟
+
 ### 播放与界面
 
 - 音量、静音、倍速、音轨、字幕、播放模式（顺序播放 / 列表循环 / 单个循环）
 - 进度条悬停显示时间、点击/拖动跳转
-- `F8` 截图：默认保存到 `~/图片/小白影音`（可在 设置 → 常规 修改目录与是否包含字幕），成功后左上角黄字提示，点击可打开所在目录
+- `F8` 截图：默认保存到系统图片目录下的 `小白影音` 文件夹（中文 Linux 桌面通常为 `~/图片/小白影音`；可在 设置 → 常规 修改目录与是否包含字幕），成功后左上角黄字提示，点击可打开所在目录
 - 播放列表：点击切换剧集、移除单条、清空列表、添加文件、折叠/展开
 - 迷你模式：顶部栏「画中画」按钮或右键菜单 → 迷你模式；小窗置顶播放，鼠标悬停显示迷你播控条，可退出恢复原窗口大小
 - 窗口置顶 `F11`、最大化/还原、无边框拖拽与 8 向缩放
-- 左上角黄字提示与点击反馈、中央 OSD（播放/暂停/快进快退秒数/音量/倍速/置顶/全屏切换等）
+- 截图成功后的左上角黄字提示（点击可打开所在目录）、中央 OSD（播放/暂停/快进快退秒数/音量/倍速/置顶/全屏切换等）
 
 ## 数据存储
 
@@ -174,7 +175,7 @@ build/                         应用图标（icon.png / icon.ico）
 electron-builder.yml          多平台打包配置
 ```
 
-**窗口方案**：主窗口为透明无边框 `BrowserWindow`，mpv 通过 `--wid` 将视频渲染到主窗口的原生子窗口；前景 UI 由透明的 overlay `BrowserWindow` 承载，叠在 mpv 之上，所有鼠标/键盘交互、弹窗、右键菜单均在 overlay 中完成。Linux 下 mpv 嵌入依赖 X11，且透明的 overlay 作为独立顶层窗口管理，通过焦点与置顶状态保持在视频窗口之上（并在全屏时与主窗口同步进入/退出全屏，以覆盖顶部面板、避免工作区约束导致的 54px 偏移）；Windows/macOS 下 overlay 作为主窗口的子窗口。Linux 下当播放器失去焦点且未开启置顶/迷你模式时，overlay 会隐藏并清除 ABOVE 状态，使整个播放器像普通窗口一样退到其他应用后面；重新获得焦点（点击任务栏/程序坞、Alt+Tab 或点击视频窗口）时先提升视频窗口再重新显示 overlay，避免出现“控件悬浮在最上层、视频内容却被其他窗口遮挡”的问题。
+**窗口方案**：主窗口为透明无边框 `BrowserWindow`，mpv 通过 `--wid` 将视频渲染到主窗口的原生子窗口；前景 UI 由透明的 overlay `BrowserWindow` 承载，叠在 mpv 之上，所有鼠标/键盘交互、弹窗、右键菜单均在 overlay 中完成。Linux 下 mpv 嵌入依赖 X11，且透明的 overlay 作为独立顶层窗口管理，通过焦点与置顶状态保持在视频窗口之上（并在全屏时与主窗口同步进入/退出全屏，以覆盖顶部面板、避免工作区约束导致的 54px 偏移）；Windows 下 overlay 作为主窗口的子窗口；macOS 上 mpv 不支持 `--wid` 嵌入（会以独立窗口显示视频），窗口嵌入与界面联动尚未适配，详见下方“跨平台说明”。Linux 下当播放器失去焦点且未开启置顶/迷你模式时，overlay 会隐藏并清除 ABOVE 状态，使整个播放器像普通窗口一样退到其他应用后面；重新获得焦点（点击任务栏/程序坞、Alt+Tab 或点击视频窗口）时先提升视频窗口再重新显示 overlay，避免出现“控件悬浮在最上层、视频内容却被其他窗口遮挡”的问题。
 
 ## 打包分发
 
@@ -189,7 +190,7 @@ electron-builder.yml          多平台打包配置
 | macOS（Intel） | Intel Mac | `npm run pack:mac` | `XiaobaiPlayer-0.1.0-x64.dmg` |
 | Linux x64 | Linux x64 | `npm run pack:linux` | `XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb` |
 | Linux x64（仅解包目录） | Linux x64 | `npm run pack:linux:dir` | `linux-unpacked/` |
-| Linux x64（用户级安装） | Linux x64 | `npm run install:local` | 安装到 `~/.local/opt/thunder-player/` |
+| Linux x64（用户级安装） | Linux x64 | `npm run install:local` | 安装到 `~/.local/opt/thunder-player/`，终端命令为 `xiaobai-player` |
 
 通用准备与约定：
 
@@ -205,7 +206,7 @@ electron-builder.yml          多平台打包配置
 
 - 渲染层依赖（`react`、`react-dom`、`lucide-react`、`zustand`）已放入 `devDependencies`：它们由 Vite 打包进 `out/renderer`，不再以原始 `node_modules` 形式进入 `app.asar`（主进程仅保留 `adm-zip`、`chardet`、`iconv-lite` 三个运行时依赖）
 - `electronLanguages` 仅保留 `zh-CN` 与 `en-US`，裁剪其余 Electron 界面语言包；`compression: maximum` 让各平台安装包使用最高压缩等级
-- Linux 使用 `scripts/build-linux-mpv.sh` 编译的精简版 mpv/FFmpeg，是各平台中体积下降最明显的一项
+- Linux 使用 `scripts/build-linux-mpv.sh` 编译的精简版 mpv/FFmpeg（含 `libdav1d` 以支持 AV1 软解，约 38 MB），是各平台中体积下降最明显的一项
 
 ### Windows：生成 .exe 安装包
 
@@ -284,21 +285,21 @@ npm run prepare-mpv -- --force
 sudo apt-get install -y --no-install-recommends \
   build-essential nasm pkg-config python3 curl ca-certificates xz-utils \
   libass-dev libfribidi-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev zlib1g-dev \
-  liblua5.2-dev \
+  libdav1d-dev liblua5.2-dev \
   libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxss-dev \
   libgl1-mesa-dev libegl1-mesa-dev \
   libasound2-dev libpulse-dev libva-dev libvdpau-dev
 npm install
-npm run build:mpv               # 编译精简版 FFmpeg + mpv → resources/bin/linux-x64/（约 36 MB）
+npm run build:mpv               # 编译精简版 FFmpeg + mpv → resources/bin/linux-x64/（约 38 MB）
 npm run pack:linux              # AppImage + deb → release/
 npm run pack:linux:dir          # 仅生成解包目录 release/linux-unpacked/
 npm run install:local           # 打包（dir）并安装到当前用户 ~/.local
 ```
 
-- `build:mpv` 使用 FFmpeg 4.4.2（共享库，保留解码器/解封装/滤镜，仅启用 PNG 编码器用于截图，关闭网络/编码器/复用器等）与 mpv 0.34.1（仅 CLI，开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，关闭 JS、Wayland、Vulkan/libplacebo、DVD/蓝光、libarchive、uchardet、JACK/OpenAL/SDL2 等可选组件），编译产物与所需非 glibc 动态库由 `prepare-mpv` 打包到 `resources/bin/linux-x64/{mpv,lib/}`；源码缓存在 `.cache/mpv-build/`
+- `build:mpv` 使用 FFmpeg 4.4.2（共享库，保留解码器/解封装/滤镜并启用 libdav1d 以支持 AV1 软解，仅启用 PNG 编码器用于截图，关闭网络/编码器/复用器等）与 mpv 0.34.1（仅 CLI，开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，关闭 JS、Wayland、Vulkan/libplacebo、DVD/蓝光、libarchive、uchardet、JACK/OpenAL/SDL2 等可选组件），编译产物与所需非 glibc 动态库由 `prepare-mpv` 打包到 `resources/bin/linux-x64/{mpv,lib/}`；源码缓存在 `.cache/mpv-build/`
 - 若不运行 `build:mpv` 且系统安装了 `mpv`，`prepare-mpv` 会回退为复制系统 mpv 及其全部非 glibc 动态库（体积约 200+ MB）
 - `pack:linux` 生成 `release/XiaobaiPlayer-0.1.0-x86_64.AppImage`（单文件可执行，内置 mpv，可直接运行）与 `release/XiaobaiPlayer-0.1.0-amd64.deb`（可选）
-- `install:local` 不需要 root，会把程序安装到 `~/.local/opt/thunder-player/` 并写入启动器、桌面入口与图标（详见上文“Linux 本地用户级安装”）
+- `install:local` 不需要 root，会把程序安装到 `~/.local/opt/thunder-player/` 并写入 `xiaobai-player` 启动器、桌面入口与图标（详见上文“Linux 本地用户级安装”）
 - 若 `electron-builder` 需要下载 Electron 且访问 GitHub 超时，可指定镜像后重试，例如：
 
 ```bash
@@ -321,11 +322,11 @@ ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
   - Linux：`XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb`
   - Windows：`XiaobaiPlayer-0.1.0-setup.exe`
   - macOS：`XiaobaiPlayer-0.1.0-arm64.dmg`（Apple Silicon；Intel 版 dmg 请在 Intel Mac 上按上文命令本地构建，CI 未包含 Intel runner，因为 GitHub 的 Intel macOS runner 上 Homebrew 需从源码编译 mpv，耗时过长）
-- 工作流会先运行 `npm run typecheck`、`npm test`；Linux 任务在 runner 上安装编译依赖并执行 `scripts/build-linux-mpv.sh` 生成精简版 mpv（约 36 MB，替代原先 200+ MB 的系统 mpv 动态库），Windows/macOS 任务用 `prepare-mpv` 准备随包 mpv，并校验 `mpv --version` 可正常运行；随后各构建任务直接调用 `gh release upload --clobber` 将产物上传到对应 tag 的 Release（Release 不存在时自动创建），不占用 Actions artifacts 存储配额
+- 工作流会先运行 `npm run typecheck`、`npm test`；Linux 任务在 runner 上安装编译依赖（含 `libdav1d-dev`）并执行 `scripts/build-linux-mpv.sh` 生成精简版 mpv（约 38 MB，替代原先 200+ MB 的系统 mpv 动态库），Windows/macOS 任务用 `prepare-mpv` 准备随包 mpv；打包完成后工作流会校验三个平台安装目录中的 `mpv` 可执行 `--version` 且包含 `libdav1d` AV1 解码器；随后各构建任务直接调用 `gh release upload --clobber` 将产物上传到对应 tag 的 Release（Release 不存在时自动创建），不占用 Actions artifacts 存储配额
 
 ### 跨平台说明
 
-- 本项目在 Linux X11（GNOME，3840×2160 @2x 缩放）环境下完成开发与实机验证，已验证 `release/linux-unpacked`、AppImage、deb 与用户级安装
-- Windows / macOS 的窗口嵌入与打包流程未在开发机上实测。由于 mpv 使用 `--wid` 嵌入，Windows 上由 mpv 创建子窗口、macOS 上 mpv 使用 `--wid` 的嵌入行为可能与 X11 略有差异；如遇嵌入或打包问题，可优先检查 `src/main/windows.ts` 中 overlay 的父子窗口与全屏逻辑，以及 `resources/bin` 中的 mpv 是否与目标架构匹配
+- 本项目在 Linux X11 环境下完成开发与验证，已验证 `release/linux-unpacked`、AppImage、deb 与用户级安装（含 AV1/Opus、H.264/AAC、内嵌字幕、GBK 本地字幕、快捷键、截图、自动连播等项目）
+- Windows / macOS 由 GitHub Actions CI 构建安装包，并校验随包 `mpv` 可运行且包含 `libdav1d` AV1 解码器，但未在开发机上实机启动验证。由于 mpv 使用 `--wid` 嵌入：Windows 上由 mpv 创建子窗口；macOS 上 mpv 不支持 `--wid`（会以独立窗口显示视频），因此 macOS 的窗口嵌入与界面联动仍需后续适配。如遇嵌入或打包问题，可优先检查 `src/main/windows.ts` 中 overlay 的父子窗口与全屏逻辑，以及 `resources/bin` 中的 mpv 是否与目标架构和依赖匹配
 - 手动放置 mpv 的目录约定、来源与许可说明见 [`resources/bin/README.md`](resources/bin/README.md)
 - **mpv 采用 GPLv2+ 许可**：随包分发 mpv 时需遵守 GPL 相关义务（提供许可证文本与对应源码获取方式）

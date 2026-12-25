@@ -78,7 +78,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential nasm pkg-config python3 curl ca-certificates xz-utils \
             libass-dev libfribidi-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev zlib1g-dev \
-            liblua5.2-dev \
+            libdav1d-dev liblua5.2-dev \
             libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxss-dev \
             libgl1-mesa-dev libegl1-mesa-dev \
             libasound2-dev libpulse-dev libva-dev libvdpau-dev
@@ -132,19 +132,26 @@ jobs:
         run: |
           case "${{ matrix.name }}" in
             linux-x64)
-              test -x release/linux-unpacked/resources/bin/linux-x64/mpv
-              LD_LIBRARY_PATH="$PWD/release/linux-unpacked/resources/bin/linux-x64/lib" \
-                release/linux-unpacked/resources/bin/linux-x64/mpv --version | head -n 1
+              MPV_BIN=release/linux-unpacked/resources/bin/linux-x64/mpv
+              test -x "$MPV_BIN"
+              export LD_LIBRARY_PATH="$PWD/release/linux-unpacked/resources/bin/linux-x64/lib"
+              "$MPV_BIN" --version | head -n 1
+              "$MPV_BIN" --no-config --vd=help | grep -q 'libdav1d'
               ;;
             win32-x64)
-              test -f release/win-unpacked/resources/bin/win32-x64/mpv.exe
-              release/win-unpacked/resources/bin/win32-x64/mpv.exe --version | head -n 1
+              MPV_BIN=release/win-unpacked/resources/bin/win32-x64/mpv.exe
+              test -f "$MPV_BIN"
+              "$MPV_BIN" --version | head -n 1
+              "$MPV_BIN" --no-config --vd=help | grep -q 'libdav1d'
               ;;
             darwin-arm64)
               MPV_DIR="release/mac-arm64/小白影音.app/Contents/Resources/bin/darwin-arm64"
-              test -x "$MPV_DIR/mpv"
+              MPV_BIN="$MPV_DIR/mpv"
+              test -x "$MPV_BIN"
               test -d "$MPV_DIR/lib"
-              DYLD_LIBRARY_PATH="$PWD/$MPV_DIR/lib" "$MPV_DIR/mpv" --version | head -n 1
+              export DYLD_LIBRARY_PATH="$PWD/$MPV_DIR/lib"
+              "$MPV_BIN" --version | head -n 1
+              "$MPV_BIN" --no-config --vd=help | grep -q 'libdav1d'
               ;;
           esac
 

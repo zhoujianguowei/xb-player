@@ -6,8 +6,8 @@
  * `npm run pack:linux:dir`) into the current user's home directory without
  * requiring root:
  *
- *   ~/.local/opt/thunder-player/            application + bundled mpv
- *   ~/.local/bin/thunder-player             launcher on PATH
+ *   ~/.local/opt/thunder-player/            application + bundled mpv (internal dir name)
+ *   ~/.local/bin/xiaobai-player             launcher on PATH (the only user-facing CLI)
  *   ~/.local/share/icons/hicolor/512x512/apps/thunder-player.png
  *   ~/.local/share/applications/thunder-player.desktop
  *
@@ -26,8 +26,8 @@ const SRC_DIR = path.join(ROOT, 'release', 'linux-unpacked')
 const APP_ID = 'thunder-player'
 const INSTALL_DIR = path.join(HOME, '.local', 'opt', APP_ID)
 const BIN_DIR = path.join(HOME, '.local', 'bin')
-const LAUNCHER = path.join(BIN_DIR, APP_ID)
-const LAUNCHER_ALIAS = path.join(BIN_DIR, 'xiaobai-player')
+const LAUNCHER = path.join(BIN_DIR, 'xiaobai-player')
+const LEGACY_LAUNCHER = path.join(BIN_DIR, APP_ID)
 const DESKTOP_DIR = path.join(HOME, '.local', 'share', 'applications')
 const DESKTOP_FILE = path.join(DESKTOP_DIR, `${APP_ID}.desktop`)
 const ICON_DIR = path.join(HOME, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps')
@@ -56,7 +56,7 @@ function runOptional(cmd, args) {
 function uninstall() {
   rmQuiet(INSTALL_DIR)
   rmQuiet(LAUNCHER)
-  rmQuiet(LAUNCHER_ALIAS)
+  rmQuiet(LEGACY_LAUNCHER)
   rmQuiet(DESKTOP_FILE)
   rmQuiet(ICON_FILE)
   runOptional('update-desktop-database', [DESKTOP_DIR])
@@ -105,11 +105,13 @@ elif [ -r /proc/sys/kernel/unprivileged_userns_clone ] && [ "$(cat /proc/sys/ker
 fi
 exec "$APP_DIR/${APP_ID}" $NO_SANDBOX "$@"
 `
+  // Remove old launcher/symlink first so a previous `xiaobai-player -> thunder-player`
+  // link cannot be accidentally overwritten through its target.
+  rmQuiet(LAUNCHER)
+  rmQuiet(LEGACY_LAUNCHER)
   fs.writeFileSync(LAUNCHER, launcherScript, { mode: 0o755 })
   fs.chmodSync(LAUNCHER, 0o755)
-  rmQuiet(LAUNCHER_ALIAS)
-  fs.symlinkSync(LAUNCHER, LAUNCHER_ALIAS)
-  log(`已创建启动器 ${LAUNCHER}（别名 ${LAUNCHER_ALIAS}）`)
+  log(`已创建启动器 ${LAUNCHER}`)
 
   // 3. Icon
   fs.mkdirSync(ICON_DIR, { recursive: true })
@@ -165,7 +167,7 @@ StartupWMClass=${APP_ID}
   runOptional('update-desktop-database', [DESKTOP_DIR])
   runOptional('gtk-update-icon-cache', ['-f', '-t', path.join(HOME, '.local', 'share', 'icons', 'hicolor')])
 
-  log('完成！可在应用菜单中搜索“小白影音”，或在终端执行：thunder-player [视频路径]')
+  log('完成！可在应用菜单中搜索“小白影音”，或在终端执行：xiaobai-player [视频路径]')
 }
 
 if (process.argv.includes('--uninstall')) uninstall()

@@ -103,9 +103,9 @@ export class SubtitleService {
       name = best.name
       format = best.format
     } else if (isRarBuffer(buffer)) {
-      throw new Error('该字幕为 RAR 压缩包，暂不支持自动解压，请前往字幕站手动下载')
+      throw new Error('该字幕为 RAR 压缩包，暂不支持自动解压，请先手动解压后再添加其中的字幕文件')
     } else if (is7zBuffer(buffer)) {
-      throw new Error('该字幕为 7z 压缩包，暂不支持自动解压，请前往字幕站手动下载')
+      throw new Error('该字幕为 7z 压缩包，暂不支持自动解压，请先手动解压后再添加其中的字幕文件')
     }
 
     if (RAW_FORMATS.has(format)) {
