@@ -91,7 +91,7 @@ npm test            # 42 个单元测试：剧集解析、目录扫描、字幕�
 | 退出全屏 / 关闭弹层 | `Esc` |
 | 上一集 / 下一集 | `PageUp` / `PageDown` |
 | 截图（默认包含字幕，可设置保存目录与是否含字幕） | `F8` |
-| 系统设置 | `F2` |
+| 设置中心 | `F2` |
 | 窗口置顶 | `F11` |
 | 打开文件 | `Ctrl+O` |
 | 停止 | `Ctrl+S` |
@@ -134,9 +134,9 @@ npm test            # 42 个单元测试：剧集解析、目录扫描、字幕�
 - 进度条悬停显示时间、点击/拖动跳转
 - `F8` 截图：默认保存到系统图片目录下的 `小白影音` 文件夹（中文 Linux 桌面通常为 `~/图片/小白影音`；可在 设置 → 常规 修改目录与是否包含字幕），成功后左上角黄字提示，点击可打开所在目录
 - 播放列表：点击切换剧集、移除单条、清空列表、添加文件、折叠/展开
-- 迷你模式：顶部栏「画中画」按钮或右键菜单 → 迷你模式；小窗置顶播放，鼠标悬停显示迷你播控条，可退出恢复原窗口大小
+- 迷你模式：顶部栏「迷你模式」按钮（画中画图标）或右键菜单 → 迷你模式；小窗置顶播放，鼠标悬停显示迷你播控条，可退出恢复原窗口大小
 - 窗口置顶 `F11`、最大化/还原、无边框拖拽与 8 向缩放
-- 截图成功后的左上角黄字提示（点击可打开所在目录）、中央 OSD（播放/暂停/快进快退秒数/音量/倍速/置顶/全屏切换等）
+- 中央 OSD（播放/暂停/快进快退秒数/音量/倍速/置顶/全屏切换等）
 
 ## 数据存储
 
@@ -296,7 +296,7 @@ npm run pack:linux:dir          # 仅生成解包目录 release/linux-unpacked/
 npm run install:local           # 打包（dir）并安装到当前用户 ~/.local
 ```
 
-- `build:mpv` 使用 FFmpeg 4.4.2（共享库，保留解码器/解封装/滤镜并启用 libdav1d 以支持 AV1 软解，仅启用 PNG 编码器用于截图，关闭网络/编码器/复用器等）与 mpv 0.34.1（仅 CLI，开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，关闭 JS、Wayland、Vulkan/libplacebo、DVD/蓝光、libarchive、uchardet、JACK/OpenAL/SDL2 等可选组件），编译产物与所需非 glibc 动态库由 `prepare-mpv` 打包到 `resources/bin/linux-x64/{mpv,lib/}`；源码缓存在 `.cache/mpv-build/`
+- `build:mpv` 使用 FFmpeg 4.4.2（共享库，保留解码器/解封装/滤镜并启用 libdav1d 以支持 AV1 软解，仅启用 PNG 编码器用于截图，关闭网络、除 PNG 截图外的编码器与复用器等）与 mpv 0.34.1（仅 CLI，开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，关闭 JS、Wayland、Vulkan/libplacebo、DVD/蓝光、libarchive、uchardet、JACK/OpenAL/SDL2 等可选组件），编译产物与所需非 glibc 动态库由 `prepare-mpv` 打包到 `resources/bin/linux-x64/{mpv,lib/}`；源码缓存在 `.cache/mpv-build/`
 - 若不运行 `build:mpv` 且系统安装了 `mpv`，`prepare-mpv` 会回退为复制系统 mpv 及其全部非 glibc 动态库（体积约 200+ MB）
 - `pack:linux` 生成 `release/XiaobaiPlayer-0.1.0-x86_64.AppImage`（单文件可执行，内置 mpv，可直接运行）与 `release/XiaobaiPlayer-0.1.0-amd64.deb`（可选）
 - `install:local` 不需要 root，会把程序安装到 `~/.local/opt/thunder-player/` 并写入 `xiaobai-player` 启动器、桌面入口与图标（详见上文“Linux 本地用户级安装”）
