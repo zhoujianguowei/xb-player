@@ -127,6 +127,27 @@ jobs:
         if: runner.os == 'macOS'
         run: npm run pack:mac
 
+      - name: Verify bundled mpv in packaged app
+        shell: bash
+        run: |
+          case "${{ matrix.name }}" in
+            linux-x64)
+              test -x release/linux-unpacked/resources/bin/linux-x64/mpv
+              LD_LIBRARY_PATH="$PWD/release/linux-unpacked/resources/bin/linux-x64/lib" \
+                release/linux-unpacked/resources/bin/linux-x64/mpv --version | head -n 1
+              ;;
+            win32-x64)
+              test -f release/win-unpacked/resources/bin/win32-x64/mpv.exe
+              release/win-unpacked/resources/bin/win32-x64/mpv.exe --version | head -n 1
+              ;;
+            darwin-arm64)
+              MPV_DIR="release/mac-arm64/小白影音.app/Contents/Resources/bin/darwin-arm64"
+              test -x "$MPV_DIR/mpv"
+              test -d "$MPV_DIR/lib"
+              DYLD_LIBRARY_PATH="$PWD/$MPV_DIR/lib" "$MPV_DIR/mpv" --version | head -n 1
+              ;;
+          esac
+
       - name: Publish release assets
         shell: bash
         env:

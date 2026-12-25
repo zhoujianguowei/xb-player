@@ -345,7 +345,7 @@ export function ControlBar({ hidden }: { hidden: boolean }): JSX.Element {
   const volStyle = { '--vol': `${mute ? 0 : volume}%` } as CSSProperties
 
   return (
-    <div className={`controlbar ${hidden ? 'chrome-hidden' : ''}`} data-ui style={{ right: panelOpen ? 340 : 0 }}>
+    <div className={`controlbar ${hidden ? 'chrome-hidden' : ''}`} data-ui style={{ right: panelOpen ? 348 : 0 }}>
       <ProgressBar />
       <div className="control-row">
         <div className="ctrl-group left">

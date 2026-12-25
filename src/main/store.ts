@@ -145,11 +145,20 @@ export class AppStore {
     try {
       if (!fs.existsSync(this.filePath)) return
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<PersistedState>
+      const settings = sanitizeSettings(raw.settings, defaults)
       this.state = {
-        settings: sanitizeSettings(raw.settings, defaults),
+        settings,
         session: sanitizeSession(raw.session),
         progress: sanitizeProgress(raw.progress)
       }
+      // Rewrite the file immediately if it still contains legacy/unknown keys
+      // (e.g. removed online subtitle search configuration), so stale fields are
+      // purged instead of being carried forward forever.
+      const rawSettings =
+        raw.settings && typeof raw.settings === 'object' ? (raw.settings as unknown as Record<string, unknown>) : null
+      const hasStaleSettings = !!rawSettings && Object.keys(rawSettings).some((key) => !(key in settings))
+      const hasStaleRoot = Object.keys(raw as Record<string, unknown>).some((key) => !['settings', 'session', 'progress'].includes(key))
+      if (hasStaleSettings || hasStaleRoot) this.flush()
     } catch (err) {
       console.error('[store] failed to load state:', err)
     }

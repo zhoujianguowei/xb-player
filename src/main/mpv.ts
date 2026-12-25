@@ -98,6 +98,9 @@ export class MpvController {
       `--hwdec=${opts.hwdec ? 'auto-safe' : 'no'}`
     ]
     if (opts.wid) args.push(`--wid=${opts.wid}`)
+    // Electron runs on X11/XWayland on Linux; force mpv's X11 GPU context so it does not
+    // fall back to EGL/VDPAU probing on systems where auto-detection is unreliable.
+    if (process.platform === 'linux') args.push('--gpu-context=x11')
     if (opts.extraArgs) args.push(...opts.extraArgs)
 
     let proc: ChildProcess

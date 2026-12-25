@@ -72,7 +72,7 @@ xiaobai-player "/path/to/video.mp4"
 
 ```bash
 npm run typecheck   # 主进程 + 渲染进程 TypeScript 检查
-npm test            # 40 个单元测试：剧集解析、目录扫描、字幕编码/压缩包/本地匹配、状态持久化
+npm test            # 42 个单元测试：剧集解析、目录扫描、字幕编码/压缩包/本地匹配、状态持久化与旧配置清理
 ```
 
 ## 快捷键（迅雷影音默认键位）
@@ -139,7 +139,7 @@ npm test            # 40 个单元测试：剧集解析、目录扫描、字幕�
 
 ## 数据存储
 
-- 配置、播放列表会话、播放进度：`state.json`
+- 配置、播放列表会话、播放进度：`state.json`（启动时会自动清理已移除的字段，例如旧版在线字幕配置）
   - Linux：`~/.config/小白影音/state.json`
   - macOS：`~/Library/Application Support/小白影音/state.json`
   - Windows：`%APPDATA%\小白影音\state.json`
@@ -152,7 +152,7 @@ src/
   main/                        主进程
     index.ts                   IPC 注册、单实例、外部文件打开、启动流程
     windows.ts                 主窗口（透明无边框承载 mpv）+ 透明 overlay UI 窗口、全屏/最大化/迷你/拖动/缩放/焦点转发
-    mpv.ts                     mpv 进程与 JSON IPC 控制（属性观察、200ms 进度 tick、事件）
+    mpv.ts                     mpv 进程与 JSON IPC 控制（属性观察、200ms 进度 tick、事件；Linux 下使用 --gpu-context=x11）
     mpvBinary.ts               mpv 可执行文件定位、随包库路径环境变量（LD_LIBRARY_PATH / DYLD_LIBRARY_PATH）与版本探测
     store.ts                   自写 AppStore（settings/session/progress 持久化与校验）
     playlist/
@@ -167,7 +167,7 @@ src/
   preload/index.ts             contextBridge 暴露 window.api
   renderer/src/                React 界面（zustand 状态、组件、样式、快捷键）
   shared/                      主进程/渲染进程共享类型与 IPC 通道
-tests/                         vitest 单元测试（40 个）
+tests/                         vitest 单元测试（42 个）
 resources/bin/                 随包 mpv 目录（由 scripts/prepare-mpv.mjs 生成，见其 README）
 scripts/                       prepare-mpv.mjs（随包 mpv 准备）、build-linux-mpv.sh（精简 Linux mpv 构建）、install-linux.mjs（用户级安装）
 build/                         应用图标（icon.png / icon.ico）
@@ -195,7 +195,7 @@ electron-builder.yml          多平台打包配置
 
 - 构建机需安装 Node.js `^20.19.0 || >=22.12.0` 与 npm，并在**目标操作系统**上执行 `npm install`（Electron、electron-builder 工具链按当前平台下载）
 - 打包配置见 [`electron-builder.yml`](electron-builder.yml)；图标为 `build/icon.png`（512×512，Linux/macOS）与 `build/icon.ico`（Windows）
-- 所有产物统一输出到 `release/`，产物文件名前缀为 `XiaobaiPlayer-`；安装后应用内显示名称为“小白影音”
+- 所有产物统一输出到 `release/`，产物文件名前缀为 `XiaobaiPlayer-`；安装后应用内显示名称为“小白影音”。每个平台只需下载一个安装文件即可直接安装使用，mpv 已随包内置（Windows 安装包 `.exe`、macOS `.dmg`、Linux AppImage 单文件，另提供 deb 可选）
 - `resources/bin/<platform>-<arch>/` 下的 mpv 二进制已被 `.gitignore` 忽略，不随仓库分发，需在打包机上由 `prepare-mpv` / `build-linux-mpv.sh` 生成（或手动放入），再由 `extraResources` 复制到安装包的 `resources/bin/`
 - 应用启动时优先使用包内 mpv（`process.resourcesPath/bin/<platform>-<arch>/mpv[.exe]`），并把同目录 `lib/` 加入 `LD_LIBRARY_PATH`（Linux）或 `DYLD_LIBRARY_PATH`（macOS）；Windows 的 DLL 与 `mpv.exe` 放在同一目录即可被自动加载
 - 自动准备失败（例如无法访问 GitHub、缺少 7z 或系统未安装 mpv）时打包仍会继续，运行时回退到系统 `PATH` 中的 mpv；此时安装包不再自包含 mpv，建议排查后重新打包
@@ -297,7 +297,7 @@ npm run install:local           # 打包（dir）并安装到当前用户 ~/.loc
 
 - `build:mpv` 使用 FFmpeg 4.4.2（共享库，保留解码器/解封装/滤镜，仅启用 PNG 编码器用于截图，关闭网络/编码器/复用器等）与 mpv 0.34.1（仅 CLI，开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，关闭 JS、Wayland、Vulkan/libplacebo、DVD/蓝光、libarchive、uchardet、JACK/OpenAL/SDL2 等可选组件），编译产物与所需非 glibc 动态库由 `prepare-mpv` 打包到 `resources/bin/linux-x64/{mpv,lib/}`；源码缓存在 `.cache/mpv-build/`
 - 若不运行 `build:mpv` 且系统安装了 `mpv`，`prepare-mpv` 会回退为复制系统 mpv 及其全部非 glibc 动态库（体积约 200+ MB）
-- `pack:linux` 生成 `release/XiaobaiPlayer-0.1.0-x86_64.AppImage` 与 `release/XiaobaiPlayer-0.1.0-amd64.deb`
+- `pack:linux` 生成 `release/XiaobaiPlayer-0.1.0-x86_64.AppImage`（单文件可执行，内置 mpv，可直接运行）与 `release/XiaobaiPlayer-0.1.0-amd64.deb`（可选）
 - `install:local` 不需要 root，会把程序安装到 `~/.local/opt/thunder-player/` 并写入启动器、桌面入口与图标（详见上文“Linux 本地用户级安装”）
 - 若 `electron-builder` 需要下载 Electron 且访问 GitHub 超时，可指定镜像后重试，例如：
 

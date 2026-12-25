@@ -40,7 +40,7 @@ export function Welcome(): JSX.Element {
             <div>
               <strong>播放内核初始化失败</strong>
               <p>{mpvError}</p>
-              <p className="welcome-error-hint">请确认已安装 mpv（Linux: apt install mpv；macOS: brew install mpv；Windows 请将 mpv.exe 放到资源目录或 PATH 中）。</p>
+              <p className="welcome-error-hint">请确认系统图形环境正常，或检查随包 mpv 是否完整；使用系统 mpv 时请先安装 mpv。</p>
             </div>
           </div>
         )}
