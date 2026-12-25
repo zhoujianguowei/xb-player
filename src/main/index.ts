@@ -7,9 +7,7 @@ import type {
   MpvEvent,
   MpvTick,
   ResizeDirection,
-  Settings,
-  SubtitleCandidate,
-  SubtitleSearchQuery
+  Settings
 } from '../shared/types'
 import { MpvController } from './mpv'
 import { getMpvVersion, resolveMpvBinary } from './mpvBinary'
@@ -155,9 +153,6 @@ function registerIpc(): void {
   ipcMain.handle(IPC.MEDIA_TO_ITEM, async (_e, filePath: string) => makePlaylistItem(path.resolve(String(filePath))))
 
   // ---- subtitles ----
-  ipcMain.handle(IPC.SUB_PROVIDERS, () => subtitleService!.providerInfos(store!.settings))
-  ipcMain.handle(IPC.SUB_SEARCH, (_e, query: SubtitleSearchQuery) => subtitleService!.search(query, store!.settings))
-  ipcMain.handle(IPC.SUB_DOWNLOAD, (_e, candidate: SubtitleCandidate) => subtitleService!.download(candidate, store!.settings))
   ipcMain.handle(IPC.SUB_LOCALS, (_e, videoPath: string) => subtitleService!.findLocalSubtitles(String(videoPath), store!.settings))
   ipcMain.handle(IPC.SUB_LOAD_LOCAL, (_e, filePath: string) => subtitleService!.loadLocalFile(String(filePath)))
 

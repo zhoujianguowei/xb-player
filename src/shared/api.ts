@@ -9,10 +9,6 @@ import type {
   PlaylistItem,
   ResizeDirection,
   Settings,
-  SubtitleCandidate,
-  SubtitleProviderInfo,
-  SubtitleSearchQuery,
-  SubtitleSearchResponse,
   WindowState
 } from './types'
 
@@ -50,9 +46,6 @@ export interface AppApi {
     toItem(filePath: string): Promise<PlaylistItem | null>
   }
   subtitles: {
-    providers(): Promise<SubtitleProviderInfo[]>
-    search(query: SubtitleSearchQuery): Promise<SubtitleSearchResponse>
-    download(candidate: SubtitleCandidate): Promise<DownloadedSubtitle>
     locals(videoPath: string): Promise<LocalSubtitleFile[]>
     /** Convert an arbitrary subtitle file to UTF-8 in the cache and return its path */
     loadLocal(path: string): Promise<DownloadedSubtitle>

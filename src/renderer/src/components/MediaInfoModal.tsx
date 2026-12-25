@@ -43,7 +43,7 @@ export function MediaInfoModal(): JSX.Element {
   const aRate = audioParams?.['samplerate'] ? `${audioParams['samplerate']} Hz` : ''
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && useAppStore.getState().closeModal()}>
+    <div className="modal-backdrop" data-ui onMouseDown={(e) => e.target === e.currentTarget && useAppStore.getState().closeModal()}>
       <div className="modal mediainfo-modal">
         <div className="modal-header">
           <div className="modal-title">

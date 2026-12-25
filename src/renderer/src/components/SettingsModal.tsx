@@ -1,7 +1,6 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import {
   Captions,
-  ExternalLink,
   FolderOpen,
   Info,
   Keyboard,
@@ -286,35 +285,6 @@ function PlayTab(): JSX.Element {
 
 function SubtitleTab(): JSX.Element {
   const settings = useAppStore((s) => s.settings)
-  const providers = useAppStore((s) => s.sub.providers)
-  const [osKey, setOsKey] = useState(settings.opensubtitlesApiKey)
-  const [osUser, setOsUser] = useState(settings.opensubtitlesUsername)
-  const [osPass, setOsPass] = useState(settings.opensubtitlesPassword)
-  const [assrt, setAssrt] = useState(settings.assrtToken)
-
-  useEffect(() => setOsKey(settings.opensubtitlesApiKey), [settings.opensubtitlesApiKey])
-  useEffect(() => setOsUser(settings.opensubtitlesUsername), [settings.opensubtitlesUsername])
-  useEffect(() => setOsPass(settings.opensubtitlesPassword), [settings.opensubtitlesPassword])
-  useEffect(() => setAssrt(settings.assrtToken), [settings.assrtToken])
-
-  const dirty =
-    osKey.trim() !== settings.opensubtitlesApiKey ||
-    osUser.trim() !== settings.opensubtitlesUsername ||
-    osPass !== settings.opensubtitlesPassword ||
-    assrt.trim() !== settings.assrtToken
-
-  const saveProviders = async (): Promise<void> => {
-    await useAppStore.getState().updateSettings({
-      opensubtitlesApiKey: osKey.trim(),
-      opensubtitlesUsername: osUser.trim(),
-      opensubtitlesPassword: osPass,
-      assrtToken: assrt.trim()
-    })
-    useAppStore.getState().pushToast('success', '已保存字幕源配置')
-  }
-
-  const osInfo = providers.find((p) => p.id === 'opensubtitles')
-  const assrtInfo = providers.find((p) => p.id === 'assrt')
 
   const toggleLang = (code: string): void => {
     const cur = settings.subtitleLanguages
@@ -332,16 +302,10 @@ function SubtitleTab(): JSX.Element {
           checked={settings.autoLoadLocalSubtitle}
           onChange={(v) => update({ autoLoadLocalSubtitle: v })}
         />
-        <Toggle
-          label="在线智能字幕匹配"
-          desc="播放时自动按片名与集数查询在线字幕，查到后在画面左上角黄字提示，点击即可从候选列表中选择加载"
-          checked={settings.subtitleAutoMatch}
-          onChange={(v) => update({ subtitleAutoMatch: v })}
-        />
         <div className="setting-row">
           <span className="setting-text">
-            <span className="setting-label">默认字幕语言 / 搜索语言</span>
-            <span className="setting-desc">自动选择本地字幕、在线搜索结果排序时优先使用所选语言</span>
+            <span className="setting-label">默认字幕语言</span>
+            <span className="setting-desc">自动选择本地字幕时优先使用所选语言</span>
           </span>
           <span className="lang-checks">
             {[
@@ -441,91 +405,6 @@ function SubtitleTab(): JSX.Element {
           />
         </div>
       </Section>
-
-      <Section title="在线字幕源">
-        <div className="provider-config">
-          <div className="provider-config-head">
-            <span className={`provider-badge ${osInfo?.configured ? 'ok' : 'off'}`}>
-              <i />
-              OpenSubtitles {osInfo?.configured ? '已配置' : '未配置'}
-            </span>
-            <button className="link-btn" onClick={() => window.api.shell.openExternal(osInfo?.signupUrl || 'https://www.opensubtitles.com/en/consumers')}>
-              <ExternalLink size={13} />
-              注册并获取 API Key
-            </button>
-          </div>
-          <p className="provider-hint">{osInfo?.hint || '在 OpenSubtitles 注册并创建 API Consumer 获取 API Key（免费）。'}</p>
-          <div className="cred-grid">
-            <label>
-              <span>API Key *</span>
-              <input
-                type="password"
-                className="text-input"
-                autoComplete="off"
-                placeholder="OpenSubtitles API Key"
-                value={osKey}
-                onChange={(e) => setOsKey(e.target.value)}
-              />
-            </label>
-            <label>
-              <span>用户名（可选）</span>
-              <input
-                type="text"
-                className="text-input"
-                autoComplete="off"
-                placeholder="登录后可提高每日下载配额"
-                value={osUser}
-                onChange={(e) => setOsUser(e.target.value)}
-              />
-            </label>
-            <label>
-              <span>密码（可选）</span>
-              <input
-                type="password"
-                className="text-input"
-                autoComplete="off"
-                placeholder="OpenSubtitles 账号密码"
-                value={osPass}
-                onChange={(e) => setOsPass(e.target.value)}
-              />
-            </label>
-          </div>
-        </div>
-
-        <div className="provider-config">
-          <div className="provider-config-head">
-            <span className={`provider-badge ${assrtInfo?.configured ? 'ok' : 'off'}`}>
-              <i />
-              Assrt 伪射手 {assrtInfo?.configured ? '已配置' : '未配置'}
-            </span>
-            <button className="link-btn" onClick={() => window.api.shell.openExternal(assrtInfo?.signupUrl || 'https://assrt.net/user/register.xml')}>
-              <ExternalLink size={13} />
-              注册并获取 Token
-            </button>
-          </div>
-          <p className="provider-hint">{assrtInfo?.hint || '在 assrt.net 注册后，于用户面板查看 API Token（免费）。字幕服务由 assrt.net 提供。'}</p>
-          <div className="cred-grid single">
-            <label>
-              <span>Assrt Token *</span>
-              <input
-                type="password"
-                className="text-input"
-                autoComplete="off"
-                placeholder="Assrt API Token"
-                value={assrt}
-                onChange={(e) => setAssrt(e.target.value)}
-              />
-            </label>
-          </div>
-        </div>
-
-        <div className="provider-save-row">
-          <span className="setting-desc">密钥仅保存在本机配置文件中，不会上传到其他服务器。</span>
-          <button className="primary-btn small" disabled={!dirty} onClick={() => void saveProviders()}>
-            保存字幕源配置
-          </button>
-        </div>
-      </Section>
     </>
   )
 }
@@ -617,7 +496,7 @@ function AboutTab(): JSX.Element {
       <h2>小白影音</h2>
       <p className="about-version">版本 {info?.version ?? '0.1.0'}</p>
       <p className="about-desc">
-        跨平台 PC 视频播放器（Windows / macOS / Linux），基于 mpv 播放内核，支持百种视频格式、同目录剧集自动连播、本地与在线字幕搜索加载，快捷键与交互参考迅雷影音。
+        跨平台 PC 视频播放器（Windows / macOS / Linux），基于 mpv 播放内核，支持百种视频格式、同目录剧集自动连播、本地字幕自动匹配与加载，快捷键与交互参考迅雷影音。
       </p>
       <div className="about-table">
         <div>
@@ -642,7 +521,7 @@ function AboutTab(): JSX.Element {
         </div>
       </div>
       <p className="about-fineprint">
-        播放内核 mpv 使用 GPLv2+ 许可，随本应用以独立进程方式调用；OpenSubtitles 与 Assrt 字幕数据分别由其服务提供，请遵守对应服务条款。
+        播放内核 mpv 使用 GPLv2+ 许可，随本应用以独立进程方式调用；字幕内容由用户本地提供。
       </p>
     </div>
   )
@@ -651,7 +530,7 @@ function AboutTab(): JSX.Element {
 export function SettingsModal(): JSX.Element {
   const tab = useAppStore((s) => s.ui.settingsTab)
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && useAppStore.getState().closeModal()}>
+    <div className="modal-backdrop" data-ui onMouseDown={(e) => e.target === e.currentTarget && useAppStore.getState().closeModal()}>
       <div className="modal settings-modal">
         <div className="settings-side">
           <div className="settings-side-title">设置中心</div>

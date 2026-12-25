@@ -40,18 +40,12 @@ export interface Settings {
   hwdec: boolean
   // Subtitles
   autoLoadLocalSubtitle: boolean
-  subtitleAutoMatch: boolean
   subtitleLanguages: string[]
   subtitleFontSize: number
   subtitleColor: string
   subtitleOutline: number
   subtitlePos: number
   subtitleDelay: number
-  // Subtitle provider credentials
-  opensubtitlesApiKey: string
-  opensubtitlesUsername: string
-  opensubtitlesPassword: string
-  assrtToken: string
   // Window / misc
   alwaysOnTop: boolean
   screenshotDir: string
@@ -68,50 +62,6 @@ export interface PersistedState {
   settings: Settings
   session: PersistedSession
   progress: Record<string, ProgressEntry>
-}
-
-export interface SubtitleCandidate {
-  id: string
-  provider: 'opensubtitles' | 'assrt'
-  providerName: string
-  title: string
-  releaseName?: string
-  language: string
-  languageLabel: string
-  format?: string
-  downloadCount?: number
-  rating?: number
-  uploader?: string
-  year?: number | null
-  season?: number | null
-  episode?: number | null
-  subtitleId: string
-  fileId?: string
-  filename?: string
-}
-
-export interface SubtitleSearchQuery {
-  title: string
-  season?: number | null
-  episode?: number | null
-  year?: number | null
-  type?: 'movie' | 'episode'
-  languages: string[]
-}
-
-export interface SubtitleSearchResponse {
-  candidates: SubtitleCandidate[]
-  errors: { provider: string; providerName: string; message: string }[]
-  unconfigured: { provider: string; providerName: string }[]
-}
-
-export interface SubtitleProviderInfo {
-  id: string
-  name: string
-  configured: boolean
-  keyField: 'opensubtitlesApiKey' | 'assrtToken'
-  signupUrl: string
-  hint: string
 }
 
 export interface DownloadedSubtitle {

@@ -71,11 +71,17 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install Linux mpv
+      - name: Install Linux mpv build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mpv
+          sudo apt-get install -y --no-install-recommends \
+            build-essential nasm pkg-config python3 curl ca-certificates xz-utils \
+            libass-dev libfribidi-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev zlib1g-dev \
+            liblua5.2-dev \
+            libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxss-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libasound2-dev libpulse-dev libva-dev libvdpau-dev
 
       - name: Install macOS mpv
         if: runner.os == 'macOS'
@@ -89,22 +95,24 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Prepare bundled mpv
+      - name: Build trimmed Linux mpv
+        if: runner.os == 'Linux'
+        run: bash scripts/build-linux-mpv.sh
+
+      - name: Prepare bundled mpv (Windows/macOS)
+        if: runner.os != 'Linux'
         shell: bash
         run: |
-          PLATFORM="${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'win32' || 'darwin' }}"
+          PLATFORM="${{ runner.os == 'Windows' && 'win32' || 'darwin' }}"
           ARCH="${{ matrix.name == 'darwin-arm64' && 'arm64' || 'x64' }}"
           node scripts/prepare-mpv.mjs --platform "$PLATFORM" --arch "$ARCH" --force
           ls -la "resources/bin/${{ matrix.dir }}"
           if [ "${{ runner.os }}" = "Windows" ]; then
             test -f "resources/bin/${{ matrix.dir }}/mpv.exe"
             "resources/bin/${{ matrix.dir }}/mpv.exe" --version | head -n 1
-          elif [ "${{ runner.os }}" = "macOS" ]; then
-            test -x "resources/bin/${{ matrix.dir }}/mpv"
-            DYLD_LIBRARY_PATH="$PWD/resources/bin/${{ matrix.dir }}/lib" "resources/bin/${{ matrix.dir }}/mpv" --version | head -n 1
           else
             test -x "resources/bin/${{ matrix.dir }}/mpv"
-            LD_LIBRARY_PATH="$PWD/resources/bin/${{ matrix.dir }}/lib" "resources/bin/${{ matrix.dir }}/mpv" --version | head -n 1
+            DYLD_LIBRARY_PATH="$PWD/resources/bin/${{ matrix.dir }}/lib" "resources/bin/${{ matrix.dir }}/mpv" --version | head -n 1
           fi
 
       - name: Build Linux packages

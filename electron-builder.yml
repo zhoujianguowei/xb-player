@@ -12,6 +12,12 @@ files:
   - "!**/*.map"
 
 asar: true
+compression: maximum
+
+# Keep only the UI languages we ship (cuts Electron locales from ~55 files to 2).
+electronLanguages:
+  - zh-CN
+  - en-US
 
 # Bundled mpv binaries: resources/bin/<platform>-<arch>/mpv[.exe]
 # are copied to <resources>/bin/<platform>-<arch>/mpv[.exe] in the packaged app.
@@ -29,7 +35,7 @@ linux:
   executableName: thunder-player
   category: AudioVideo
   synopsis: 跨平台 PC 视频播放器
-  description: 基于 mpv 的跨平台视频播放器，支持全格式播放、同目录剧集自动连播与字幕搜索加载。
+  description: 基于 mpv 的跨平台视频播放器，支持全格式播放、同目录剧集自动连播与本地字幕自动匹配加载。
   artifactName: XiaobaiPlayer-${version}-${arch}.${ext}
   desktop:
     entry:

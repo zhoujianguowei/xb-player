@@ -15,7 +15,6 @@ import {
   Plus,
   Repeat,
   Repeat1,
-  Search,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -264,8 +263,8 @@ function SubtitlePopover(): JSX.Element {
           useAppStore.getState().openModal('subtitle')
         }}
       >
-        <Search size={15} />
-        <span className="grow">在线搜索字幕...</span>
+        <Captions size={15} />
+        <span className="grow">字幕列表...</span>
       </button>
       <div className="pop-sep" />
       <div className="pop-row">

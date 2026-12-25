@@ -6,7 +6,7 @@
 
 - 全格式流畅播放（由 mpv 播放内核解码，支持 MP4 / MKV / AVI / MOV / WMV / FLV / RMVB / TS / WebM 等）
 - 打开单个剧集文件时自动解析同目录剧集并写入播放列表，自然排序、自动连播、上一集/下一集
-- 字幕搜索与加载：同名字幕自动匹配、内嵌字幕轨切换、在线搜索（OpenSubtitles、Assrt）
+- 本地字幕与内嵌字幕轨：同名字幕自动匹配、手动添加本地字幕、编码自动转换、内嵌字幕轨切换与字幕样式
 - 与迅雷影音一致的默认快捷键
 - 中文界面，深色迅雷影音风格：顶部栏、底部播控条、右侧播放列表、左上角黄字提示、右键菜单、设置中心、媒体信息、迷你模式等
 
@@ -19,7 +19,7 @@
 - Node.js `^20.19.0 || >=22.12.0`（仅开发/打包需要；安装包自带 Electron 与 mpv，最终用户无需安装任何依赖）
 - **mpv** 播放内核（0.34+ 已在 Linux 实测；推荐 0.36+）——**随安装包一起分发**：
   - `npm run pack:*` 之前会自动执行 `scripts/prepare-mpv.mjs`，把 mpv 准备到 `resources/bin/<platform>-<arch>/`，再由 electron-builder 复制进安装包（`resources/bin/`）
-  - Linux：自动复制系统 mpv（先 `sudo apt install mpv`）及其全部非 glibc 动态库到 `resources/bin/linux-x64/{mpv,lib/}`，运行时应用通过 `LD_LIBRARY_PATH` 加载随包动态库
+  - Linux：推荐先运行 `npm run build:mpv`（`scripts/build-linux-mpv.sh`），用精简配置编译 FFmpeg 4.4.2（仅解码器/解封装/滤镜，PNG 编码器用于截图）与 mpv 0.34.1（X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，仅保留 Lua（用于 `--osc`/`--load-scripts` 等选项）、关闭 JS 脚本、Wayland、Vulkan、DVD/Blu-ray、网络等），随包体积约 36 MB（原系统 mpv 方案约 200+ MB）；运行时应用通过 `LD_LIBRARY_PATH` 加载随包动态库。若未构建精简版，`prepare-mpv` 会回退为复制系统 mpv（`sudo apt install mpv`）及其全部非 glibc 动态库
   - macOS：自动复制 Homebrew mpv 及其 dylib，并用 `install_name_tool` 改写加载路径
   - Windows：自动从 shinchiro/mpv-winbuild-cmake 下载最新完整构建并解压（需要 `7z`/`7za`，可用环境变量 `MPV_WIN_URL` 指定镜像 URL），或直接复制 PATH 中已有的 `mpv.exe`
   - 开发模式（未运行 prepare-mpv）会回退到系统 `PATH` 中的 mpv；也可手动把 mpv 放到 `resources/bin/<platform>-<arch>/`，详见 [`resources/bin/README.md`](resources/bin/README.md)
@@ -72,7 +72,7 @@ xiaobai-player "/path/to/video.mp4"
 
 ```bash
 npm run typecheck   # 主进程 + 渲染进程 TypeScript 检查
-npm test            # 47 个单元测试：剧集解析、目录扫描、字幕编码/压缩包/local、在线字幕源、状态持久化
+npm test            # 40 个单元测试：剧集解析、目录扫描、字幕编码/压缩包/本地匹配、状态持久化
 ```
 
 ## 快捷键（迅雷影音默认键位）
@@ -122,19 +122,11 @@ npm test            # 47 个单元测试：剧集解析、目录扫描、字幕�
 
 ### 字幕
 
-- **本地字幕**：自动发现同目录同名字幕（`视频名.srt`、`视频名.zh-cn.ass`、`视频名.chs&eng.srt`、`视频名.idx+sub` 等），按 设置 → 字幕 中的语言偏好排序并自动加载；也可以从字幕菜单或右键菜单手动加载任意本地字幕文件
-- **编码自动转换**：所有外部/下载字幕都会自动检测编码（UTF-8 / UTF-8 BOM / UTF-16LE / UTF-16BE / GBK / GB18030 / Big5 等）并转为无 BOM 的 UTF-8 后缓存加载，彻底避免乱码
-- **压缩包**：在线下载为 zip 时自动解压并挑选字幕后缀最合适的文件（支持 VobSub `.idx/.sub` 配对）；rar / 7z 会给出明确提示，请手动下载
+- **本地字幕**：自动发现同目录同名字幕（`视频名.srt`、`视频名.zh-cn.ass`、`视频名.chs&eng.srt`、`视频名.idx+sub` 等），按 设置 → 字幕 中的语言偏好排序并自动加载；也可以从字幕面板、字幕菜单或右键菜单手动添加任意本地字幕文件，或将字幕直接拖放到播放窗口
+- **编码自动转换**：所有外部字幕都会自动检测编码（UTF-8 / UTF-8 BOM / UTF-16LE / UTF-16BE / GBK / GB18030 / Big5 等）并转为无 BOM 的 UTF-8 后缓存加载，彻底避免乱码
+- **压缩包**：添加 zip 字幕包时自动解压并挑选字幕后缀最合适的文件（支持 VobSub `.idx/.sub` 配对）；rar / 7z 会给出明确提示，请先手动解压
 - **内嵌字幕轨**：底部字幕按钮可切换内嵌/外挂字幕轨、隐藏字幕、调整字幕延迟（±0.5s）等
 - **字幕样式**：设置 → 字幕 中可调整字体大小、颜色、描边粗细、显示位置、默认延迟
-- **在线字幕**：
-  - **OpenSubtitles**（REST API）：在 [OpenSubtitles Consumers](https://www.opensubtitles.com/en/consumers) 注册并创建 API Consumer 获取 **API Key**；可选填写账号密码以提高每日下载配额
-  - **Assrt 伪射手**：在 [assrt.net](https://assrt.net/user/register.xml) 注册后在用户面板获取 **API Token**（免费，20 次/分钟）
-  - 在 **设置 → 字幕 → 在线字幕源** 填入密钥并保存，回到字幕弹窗（底部字幕按钮 → 在线搜索字幕… 或右键 → 字幕 → 在线搜索字幕…）点击「搜索」即可；结果会按语言偏好、集数匹配度、下载量排序，点击「下载并加载」自动转 UTF-8 并加载
-  - 未配置密钥时会显示引导与获取链接；密钥无效 / 配额超限 / 网络错误均会显示中文友好提示
-  - 开启“在线智能字幕匹配”后，视频没有本地字幕时会自动查询匹配的在线字幕，查到后在左上角显示黄字提示，点击打开字幕弹窗选择
-  - 字幕服务由 [assrt.net](https://assrt.net) 与 OpenSubtitles 提供
-
 ### 播放与界面
 
 - 音量、静音、倍速、音轨、字幕、播放模式（顺序播放 / 列表循环 / 单个循环）
@@ -152,7 +144,6 @@ npm test            # 47 个单元测试：剧集解析、目录扫描、字幕�
   - macOS：`~/Library/Application Support/小白影音/state.json`
   - Windows：`%APPDATA%\小白影音\state.json`
 - 字幕缓存（UTF-8 转换后的字幕）：`<userData>/subtitle-cache/`
-- 设置中的字幕源密钥仅保存在本机 `state.json`，不会上传到除对应字幕服务之外的任何地方
 
 ## 架构
 
@@ -172,14 +163,13 @@ src/
       archive.ts               zip 字幕提取 / rar·7z 识别
       locals.ts                本地同名字幕匹配与语言猜测
       language.ts              语言规范化与排序
-      service.ts               字幕聚合搜索、下载、缓存、本地发现
-      providers/               opensubtitles.ts、assrt.ts
+      service.ts               本地字幕发现、文件加载、编码转换与缓存
   preload/index.ts             contextBridge 暴露 window.api
   renderer/src/                React 界面（zustand 状态、组件、样式、快捷键）
   shared/                      主进程/渲染进程共享类型与 IPC 通道
-tests/                         vitest 单元测试（47 个）
+tests/                         vitest 单元测试（40 个）
 resources/bin/                 随包 mpv 目录（由 scripts/prepare-mpv.mjs 生成，见其 README）
-scripts/                       prepare-mpv.mjs（随包 mpv 准备）、install-linux.mjs（用户级安装）
+scripts/                       prepare-mpv.mjs（随包 mpv 准备）、build-linux-mpv.sh（精简 Linux mpv 构建）、install-linux.mjs（用户级安装）
 build/                         应用图标（icon.png / icon.ico）
 electron-builder.yml          多平台打包配置
 ```
@@ -206,10 +196,16 @@ electron-builder.yml          多平台打包配置
 - 构建机需安装 Node.js `^20.19.0 || >=22.12.0` 与 npm，并在**目标操作系统**上执行 `npm install`（Electron、electron-builder 工具链按当前平台下载）
 - 打包配置见 [`electron-builder.yml`](electron-builder.yml)；图标为 `build/icon.png`（512×512，Linux/macOS）与 `build/icon.ico`（Windows）
 - 所有产物统一输出到 `release/`，产物文件名前缀为 `XiaobaiPlayer-`；安装后应用内显示名称为“小白影音”
-- `resources/bin/<platform>-<arch>/` 下的 mpv 二进制已被 `.gitignore` 忽略，不随仓库分发，需在打包机上由 `prepare-mpv` 生成（或手动放入），再由 `extraResources` 复制到安装包的 `resources/bin/`
+- `resources/bin/<platform>-<arch>/` 下的 mpv 二进制已被 `.gitignore` 忽略，不随仓库分发，需在打包机上由 `prepare-mpv` / `build-linux-mpv.sh` 生成（或手动放入），再由 `extraResources` 复制到安装包的 `resources/bin/`
 - 应用启动时优先使用包内 mpv（`process.resourcesPath/bin/<platform>-<arch>/mpv[.exe]`），并把同目录 `lib/` 加入 `LD_LIBRARY_PATH`（Linux）或 `DYLD_LIBRARY_PATH`（macOS）；Windows 的 DLL 与 `mpv.exe` 放在同一目录即可被自动加载
 - 自动准备失败（例如无法访问 GitHub、缺少 7z 或系统未安装 mpv）时打包仍会继续，运行时回退到系统 `PATH` 中的 mpv；此时安装包不再自包含 mpv，建议排查后重新打包
 - `prepare-mpv` 对已存在的二进制默认跳过，使用 `npm run prepare-mpv -- --force` 可强制重新生成当前平台/架构的 mpv
+
+体积优化说明：
+
+- 渲染层依赖（`react`、`react-dom`、`lucide-react`、`zustand`）已放入 `devDependencies`：它们由 Vite 打包进 `out/renderer`，不再以原始 `node_modules` 形式进入 `app.asar`（主进程仅保留 `adm-zip`、`chardet`、`iconv-lite` 三个运行时依赖）
+- `electronLanguages` 仅保留 `zh-CN` 与 `en-US`，裁剪其余 Electron 界面语言包；`compression: maximum` 让各平台安装包使用最高压缩等级
+- Linux 使用 `scripts/build-linux-mpv.sh` 编译的精简版 mpv/FFmpeg，是各平台中体积下降最明显的一项
 
 ### Windows：生成 .exe 安装包
 
@@ -284,14 +280,24 @@ npm run prepare-mpv -- --force
 ### Linux：生成 AppImage / deb 或本地安装
 
 ```bash
-sudo apt install mpv            # 打包脚本从此复制随包 mpv 及依赖动态库（首次）
+# 首次：安装精简版 mpv 的编译依赖（Ubuntu 22.04）
+sudo apt-get install -y --no-install-recommends \
+  build-essential nasm pkg-config python3 curl ca-certificates xz-utils \
+  libass-dev libfribidi-dev libfreetype6-dev libfontconfig1-dev libharfbuzz-dev zlib1g-dev \
+  liblua5.2-dev \
+  libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxss-dev \
+  libgl1-mesa-dev libegl1-mesa-dev \
+  libasound2-dev libpulse-dev libva-dev libvdpau-dev
 npm install
+npm run build:mpv               # 编译精简版 FFmpeg + mpv → resources/bin/linux-x64/（约 36 MB）
 npm run pack:linux              # AppImage + deb → release/
 npm run pack:linux:dir          # 仅生成解包目录 release/linux-unpacked/
 npm run install:local           # 打包（dir）并安装到当前用户 ~/.local
 ```
 
-- `pack:linux` 生成 `release/XiaobaiPlayer-0.1.0-x86_64.AppImage` 与 `release/XiaobaiPlayer-0.1.0-amd64.deb`，并把系统 mpv 及其全部非 glibc 动态库复制到 `resources/bin/linux-x64/{mpv,lib/}`
+- `build:mpv` 使用 FFmpeg 4.4.2（共享库，保留解码器/解封装/滤镜，仅启用 PNG 编码器用于截图，关闭网络/编码器/复用器等）与 mpv 0.34.1（仅 CLI，开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，关闭 JS、Wayland、Vulkan/libplacebo、DVD/蓝光、libarchive、uchardet、JACK/OpenAL/SDL2 等可选组件），编译产物与所需非 glibc 动态库由 `prepare-mpv` 打包到 `resources/bin/linux-x64/{mpv,lib/}`；源码缓存在 `.cache/mpv-build/`
+- 若不运行 `build:mpv` 且系统安装了 `mpv`，`prepare-mpv` 会回退为复制系统 mpv 及其全部非 glibc 动态库（体积约 200+ MB）
+- `pack:linux` 生成 `release/XiaobaiPlayer-0.1.0-x86_64.AppImage` 与 `release/XiaobaiPlayer-0.1.0-amd64.deb`
 - `install:local` 不需要 root，会把程序安装到 `~/.local/opt/thunder-player/` 并写入启动器、桌面入口与图标（详见上文“Linux 本地用户级安装”）
 - 若 `electron-builder` 需要下载 Electron 且访问 GitHub 超时，可指定镜像后重试，例如：
 
@@ -315,7 +321,7 @@ ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
   - Linux：`XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb`
   - Windows：`XiaobaiPlayer-0.1.0-setup.exe`
   - macOS：`XiaobaiPlayer-0.1.0-arm64.dmg`（Apple Silicon；Intel 版 dmg 请在 Intel Mac 上按上文命令本地构建，CI 未包含 Intel runner，因为 GitHub 的 Intel macOS runner 上 Homebrew 需从源码编译 mpv，耗时过长）
-- 工作流会先运行 `npm run typecheck`、`npm test`，并校验随包 mpv 已成功准备且能运行 `mpv --version`；随后各构建任务直接调用 `gh release upload --clobber` 将产物上传到对应 tag 的 Release（Release 不存在时自动创建），不占用 Actions artifacts 存储配额
+- 工作流会先运行 `npm run typecheck`、`npm test`；Linux 任务在 runner 上安装编译依赖并执行 `scripts/build-linux-mpv.sh` 生成精简版 mpv（约 36 MB，替代原先 200+ MB 的系统 mpv 动态库），Windows/macOS 任务用 `prepare-mpv` 准备随包 mpv，并校验 `mpv --version` 可正常运行；随后各构建任务直接调用 `gh release upload --clobber` 将产物上传到对应 tag 的 Release（Release 不存在时自动创建），不占用 Actions artifacts 存储配额
 
 ### 跨平台说明
 

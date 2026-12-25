@@ -5,7 +5,7 @@
 
 打包脚本会自动调用 `node scripts/prepare-mpv.mjs` 准备当前平台的 mpv：
 
-- Linux：`node scripts/prepare-mpv.mjs --platform linux --arch x64` 会把系统 `mpv` 及其全部非 glibc 动态库复制到 `resources/bin/linux-x64/{mpv,lib/}`，并自检 `--version`
+- Linux：推荐运行 `npm run build:mpv`（`scripts/build-linux-mpv.sh`）用精简配置编译 FFmpeg 4.4.2 + mpv 0.34.1 并把 `mpv` 及其全部非 glibc 动态库整理到 `resources/bin/linux-x64/{mpv,lib/}`（约 36 MB），脚本最后会自检 `--version`；未构建时会回退为 `node scripts/prepare-mpv.mjs --platform linux --arch x64`，把系统 `mpv` 及其全部非 glibc 动态库复制过来（体积约 200+ MB）
 - Windows：优先复制 `PATH` 中的 `mpv.exe`；否则调用 GitHub API 获取 shinchiro/mpv-winbuild-cmake 最新构建并下载解压（可用 `MPV_WIN_URL` 覆盖下载地址，或用 `--force` 强制重新生成）
 - macOS：复制 Homebrew/系统 `mpv` 与依赖 dylib，用 `install_name_tool` 改写加载路径并做 ad-hoc 签名
 - 已存在时默认跳过；`npm run prepare-mpv -- --force` 可重新生成

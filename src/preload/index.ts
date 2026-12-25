@@ -37,9 +37,6 @@ const api: AppApi = {
     toItem: (filePath) => ipcRenderer.invoke(IPC.MEDIA_TO_ITEM, filePath)
   },
   subtitles: {
-    providers: () => ipcRenderer.invoke(IPC.SUB_PROVIDERS),
-    search: (query) => ipcRenderer.invoke(IPC.SUB_SEARCH, query),
-    download: (candidate) => ipcRenderer.invoke(IPC.SUB_DOWNLOAD, candidate),
     locals: (videoPath) => ipcRenderer.invoke(IPC.SUB_LOCALS, videoPath),
     loadLocal: (filePath) => ipcRenderer.invoke(IPC.SUB_LOAD_LOCAL, filePath)
   },

@@ -20,7 +20,7 @@ export function Welcome(): JSX.Element {
             </svg>
           </div>
           <h1>小白影音</h1>
-          <p className="welcome-tagline">专业播放 · 百种格式流畅播 · 自动连播 · 智能字幕匹配</p>
+          <p className="welcome-tagline">专业播放 · 百种格式流畅播 · 自动连播 · 本地字幕自动匹配</p>
           <div className="welcome-actions">
             <button className="primary-btn" onClick={() => void useAppStore.getState().openFilesDialog()}>
               <FolderOpen size={18} />

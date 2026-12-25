@@ -8,3 +8,6 @@ dist/
 # Bundled mpv binaries are platform specific and large; see resources/bin/README.md
 resources/bin/*/*
 !resources/bin/README.md
+
+# mpv build cache
+.cache/

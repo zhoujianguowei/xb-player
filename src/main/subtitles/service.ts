@@ -1,14 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type {
-  DownloadedSubtitle,
-  LocalSubtitleFile,
-  Settings,
-  SubtitleCandidate,
-  SubtitleProviderInfo,
-  SubtitleSearchQuery,
-  SubtitleSearchResponse
-} from '../../shared/types'
+import type { DownloadedSubtitle, LocalSubtitleFile, Settings } from '../../shared/types'
 import {
   extractSubtitlesFromZip,
   is7zBuffer,
@@ -20,10 +12,6 @@ import {
 } from './archive'
 import { toUtf8Buffer } from './encoding'
 import { guessLanguageFromSuffix, matchLocalSubtitle, sortLocalSubtitles } from './locals'
-import { languagePreferenceScore } from './language'
-import { assrtProvider } from './providers/assrt'
-import { openSubtitlesProvider } from './providers/opensubtitles'
-import type { SubtitleProvider } from './providers/types'
 
 const TEXT_FORMATS = new Set(['srt', 'ass', 'ssa', 'vtt', 'sub'])
 const RAW_FORMATS = new Set(['idx', 'sup'])
@@ -38,69 +26,11 @@ function sanitizeFileName(name: string): string {
 
 export class SubtitleService {
   private readonly cacheDir: string
-  private readonly providers: SubtitleProvider[] = [openSubtitlesProvider, assrtProvider]
   private seq = 0
 
   constructor(userDataDir: string) {
     this.cacheDir = path.join(userDataDir, 'subtitle-cache')
     fs.mkdirSync(this.cacheDir, { recursive: true })
-  }
-
-  providerInfos(settings: Settings): SubtitleProviderInfo[] {
-    return this.providers.map((p) => ({
-      id: p.id,
-      name: p.name,
-      configured: p.isConfigured(settings),
-      keyField: p.keyField,
-      signupUrl: p.signupUrl,
-      hint: p.hint
-    }))
-  }
-
-  async search(query: SubtitleSearchQuery, settings: Settings): Promise<SubtitleSearchResponse> {
-    const response: SubtitleSearchResponse = { candidates: [], errors: [], unconfigured: [] }
-    const active: SubtitleProvider[] = []
-    for (const p of this.providers) {
-      if (p.isConfigured(settings)) active.push(p)
-      else response.unconfigured.push({ provider: p.id, providerName: p.name })
-    }
-    const results = await Promise.allSettled(active.map((p) => p.search(query, settings)))
-    results.forEach((r, i) => {
-      const p = active[i]
-      if (r.status === 'fulfilled') response.candidates.push(...r.value)
-      else {
-        response.errors.push({
-          provider: p.id,
-          providerName: p.name,
-          message: r.reason instanceof Error ? r.reason.message : String(r.reason)
-        })
-      }
-    })
-
-    const preferred = settings.subtitleLanguages
-    response.candidates.sort((a, b) => {
-      const la = languagePreferenceScore(a.language, preferred)
-      const lb = languagePreferenceScore(b.language, preferred)
-      if (la !== lb) return la - lb
-      if (query.episode != null) {
-        const ma = a.episode === query.episode ? 0 : a.episode == null ? 1 : 2
-        const mb = b.episode === query.episode ? 0 : b.episode == null ? 1 : 2
-        if (ma !== mb) return ma - mb
-      }
-      const da = a.downloadCount ?? 0
-      const db = b.downloadCount ?? 0
-      if (da !== db) return db - da
-      return a.title.localeCompare(b.title, 'zh-CN')
-    })
-    return response
-  }
-
-  async download(candidate: SubtitleCandidate, settings: Settings): Promise<DownloadedSubtitle> {
-    const provider = this.providers.find((p) => p.id === candidate.provider)
-    if (!provider) throw new Error('未知的字幕来源')
-    if (!provider.isConfigured(settings)) throw new Error(`${provider.name} 尚未配置，请先在设置中填写密钥`)
-    const raw = await provider.download(candidate, settings)
-    return this.storeSubtitleBuffer(raw.buffer, raw.filename, raw.format)
   }
 
   async findLocalSubtitles(videoPath: string, settings: Settings): Promise<LocalSubtitleFile[]> {

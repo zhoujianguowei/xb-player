@@ -9,9 +9,6 @@ import type {
   PlaylistItem,
   ProgressEntry,
   Settings,
-  SubtitleCandidate,
-  SubtitleProviderInfo,
-  SubtitleSearchQuery,
   WindowState
 } from '@shared/types'
 import { basenameNoExt, clamp, fileExt, SUBTITLE_EXTS, uid, VIDEO_EXTS } from './utils'
@@ -48,22 +45,12 @@ export interface UiState {
   contextMenu: { x: number; y: number } | null
   toasts: Toast[]
   osd: { id: number; icon: string; text?: string } | null
-  subHint: string | null
   shotHint: { path: string; text: string } | null
   dragging: boolean
 }
 
 export interface SubState {
-  providers: SubtitleProviderInfo[]
   locals: LocalSubtitleFile[]
-  candidates: SubtitleCandidate[]
-  errors: { provider: string; providerName: string; message: string }[]
-  unconfigured: { provider: string; providerName: string }[]
-  searching: boolean
-  searched: boolean
-  searchedFor: string | null
-  query: string
-  downloadingId: string | null
 }
 
 export interface AppStore {
@@ -105,7 +92,6 @@ export interface AppStore {
   // actions
   boot(): Promise<void>
   updateSettings(patch: Partial<Settings>): Promise<void>
-  refreshProviders(): Promise<void>
   applySubtitleStyle(): Promise<void>
 
   openFilesDialog(): Promise<void>
@@ -133,8 +119,6 @@ export interface AppStore {
   loadLocalSubtitle(file: LocalSubtitleFile, silent?: boolean): Promise<void>
   addSubtitleFileDialog(): Promise<void>
   addExternalSubtitle(d: DownloadedSubtitle, label?: string, silent?: boolean): Promise<void>
-  searchOnline(opts?: { title?: string; manual?: boolean }): Promise<void>
-  loadOnlineCandidate(c: SubtitleCandidate): Promise<void>
 
   takeScreenshot(): Promise<void>
   toggleFullscreen(): void
@@ -153,7 +137,6 @@ export interface AppStore {
   openContextMenu(x: number, y: number): void
   closeContextMenu(): void
   setDragging(dragging: boolean): void
-  dismissSubHint(): void
   dismissShotHint(): void
   pushToast(kind: Toast['kind'], text: string): void
   dismissToast(id: number): void
@@ -190,16 +173,7 @@ let seekInFlight = false
 const defaultWindowState: WindowState = { maximized: false, fullscreen: false, mini: false, alwaysOnTop: false }
 
 const initialSub: SubState = {
-  providers: [],
-  locals: [],
-  candidates: [],
-  errors: [],
-  unconfigured: [],
-  searching: false,
-  searched: false,
-  searchedFor: null,
-  query: '',
-  downloadingId: null
+  locals: []
 }
 
 const initialUi: UiState = {
@@ -210,7 +184,6 @@ const initialUi: UiState = {
   contextMenu: null,
   toasts: [],
   osd: null,
-  subHint: null,
   shotHint: null,
   dragging: false
 }
@@ -318,8 +291,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       hwdecCurrent: '',
       subDelay: get().settings.subtitleDelay,
       subVisibility: true,
-      sub: { ...initialSub, providers: get().sub.providers, query: '' },
-      ui: { ...get().ui, subHint: null, shotHint: null }
+      sub: { ...initialSub },
+      ui: { ...get().ui, shotHint: null }
     })
   }
 
@@ -341,11 +314,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     pendingLoad = { path: item.path, position: pos, paused: !!opts?.startPaused }
     lastProgressSave = 0
     seekInFlight = false
-    const freshSub: SubState = {
-      ...initialSub,
-      providers: s.sub.providers,
-      query: item.baseTitle || item.title
-    }
+    const freshSub: SubState = { ...initialSub }
     set({
       currentIndex: index,
       currentPath: item.path,
@@ -367,7 +336,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       subDelay: s.settings.subtitleDelay,
       subVisibility: true,
       sub: freshSub,
-      ui: { ...s.ui, subHint: null, shotHint: null, menu: null, contextMenu: null }
+      ui: { ...s.ui, shotHint: null, menu: null, contextMenu: null }
     })
     scheduleSessionSave()
     void api.mpv.command(['loadfile', item.path, 'replace']).catch((err: Error) => {
@@ -400,84 +369,19 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     })()
 
-    // Local subtitles + online subtitle auto matching
+    // Local subtitles: discover same-name files and auto-load the preferred one.
     void (async () => {
-      let loadedLocal = false
       try {
         const locals = await api.subtitles.locals(item.path)
         if (get().currentPath !== item.path) return
         set((st) => ({ sub: { ...st.sub, locals } }))
         if (get().settings.autoLoadLocalSubtitle && locals.length > 0) {
           await get().loadLocalSubtitle(locals[0], true)
-          loadedLocal = true
         }
       } catch {
         // ignore local subtitle errors
       }
-      const st = get()
-      if (!st.settings.subtitleAutoMatch || loadedLocal || st.currentPath !== item.path) return
-      await get().searchOnline({ manual: false })
     })()
-  }
-
-  const searchOnlineInternal = async (opts?: { title?: string; manual?: boolean }): Promise<void> => {
-    const s = get()
-    const item = currentItem(s)
-    if (!item) return
-    const manual = !!opts?.manual
-    const title = (opts?.title ?? '').trim() || item.baseTitle || item.title
-    const yearMatch = item.name.match(/(?:19|20)\d{2}/)
-    const query: SubtitleSearchQuery = {
-      title,
-      season: item.episode != null ? item.season ?? 1 : null,
-      episode: item.episode,
-      year: yearMatch ? parseInt(yearMatch[0], 10) : null,
-      type: item.episode != null ? 'episode' : 'movie',
-      languages: s.settings.subtitleLanguages
-    }
-    set((st) => ({
-      sub: {
-        ...st.sub,
-        searching: true,
-        searched: true,
-        searchedFor: item.path,
-        errors: [],
-        unconfigured: [],
-        ...(manual ? { candidates: [] } : {})
-      }
-    }))
-    try {
-      const res = await api.subtitles.search(query)
-      if (get().currentPath !== item.path) return
-      const seen = new Set<string>()
-      const candidates = res.candidates.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)))
-      set((st) => ({
-        sub: {
-          ...st.sub,
-          searching: false,
-          candidates,
-          errors: res.errors,
-          unconfigured: res.unconfigured
-        }
-      }))
-      if (!manual && candidates.length > 0) {
-        set((st) => ({
-          ui: {
-            ...st.ui,
-            subHint: `已成功查询到匹配的在线字幕（${candidates.length} 条），点击选择`
-          }
-        }))
-      }
-    } catch (err) {
-      set((st) => ({
-        sub: {
-          ...st.sub,
-          searching: false,
-          errors: [{ provider: 'all', providerName: '字幕搜索', message: (err as Error).message }],
-          unconfigured: []
-        }
-      }))
-    }
   }
 
   const openPathsInternal = async (paths: string[], mode: 'open' | 'add' | 'drop'): Promise<void> => {
@@ -659,10 +563,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
         void get().openPaths(paths, 'open')
       })
       const persisted = await api.store.getState()
-      const [info, ws, providers] = await Promise.all([
+      const [info, ws] = await Promise.all([
         api.app.info().catch(() => null),
-        api.window.getState().catch(() => defaultWindowState),
-        api.subtitles.providers().catch(() => [] as SubtitleProviderInfo[])
+        api.window.getState().catch(() => defaultWindowState)
       ])
       const session = persisted.session
       let currentIndex = session.currentIndex
@@ -679,7 +582,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         playlist: session.playlist,
         currentIndex,
         currentPath: session.currentPath,
-        sub: { ...initialSub, providers }
+        sub: { ...initialSub }
       })
       api.app.ready()
       restoreTimer = setTimeout(() => {
@@ -706,13 +609,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
           set({ subDelay: normalized.subtitleDelay })
           void api.mpv.setProperty('sub-delay', normalized.subtitleDelay).catch(() => undefined)
         }
-        if ('opensubtitlesApiKey' in patch || 'assrtToken' in patch || 'opensubtitlesUsername' in patch || 'opensubtitlesPassword' in patch) {
-          await get().refreshProviders()
-          // Provider credentials changed: previous search results / errors no longer apply.
-          set((st) => ({
-            sub: { ...st.sub, searched: false, searchedFor: null, candidates: [], errors: [], unconfigured: [] }
-          }))
-        }
         if ('alwaysOnTop' in patch) {
           set((st) => ({ windowState: { ...st.windowState, alwaysOnTop: normalized.alwaysOnTop } }))
         }
@@ -723,15 +619,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
       } catch (err) {
         set({ settings: prev })
         get().pushToast('error', `保存设置失败：${(err as Error).message}`)
-      }
-    },
-
-    async refreshProviders() {
-      try {
-        const providers = await api.subtitles.providers()
-        set((st) => ({ sub: { ...st.sub, providers } }))
-      } catch {
-        // ignore
       }
     },
 
@@ -980,28 +867,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
       try {
         await api.mpv.command(['sub-add', d.path, 'select', title])
         void api.mpv.setProperty('sub-visibility', true).catch(() => undefined)
-        set((st) => ({ subVisibility: true, ui: { ...st.ui, subHint: null } }))
+        set({ subVisibility: true })
         if (!silent) get().pushToast('success', `已加载字幕：${title}`)
       } catch (err) {
         get().pushToast('error', `加载字幕失败：${(err as Error).message}`)
-      }
-    },
-
-    async searchOnline(opts) {
-      await searchOnlineInternal(opts)
-    },
-
-    async loadOnlineCandidate(c) {
-      if (get().sub.downloadingId) return
-      set((st) => ({ sub: { ...st.sub, downloadingId: c.id } }))
-      try {
-        const d = await api.subtitles.download(c)
-        await get().addExternalSubtitle(d, `${c.languageLabel}字幕（${c.providerName}）`, false)
-        set((st) => ({ ui: { ...st.ui, subHint: null } }))
-      } catch (err) {
-        get().pushToast('error', `字幕下载/加载失败：${(err as Error).message}`)
-      } finally {
-        set((st) => ({ sub: { ...st.sub, downloadingId: null } }))
       }
     },
 
@@ -1123,10 +992,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     setDragging(dragging) {
       if (get().ui.dragging !== dragging) set((st) => ({ ui: { ...st.ui, dragging } }))
-    },
-
-    dismissSubHint() {
-      set((st) => ({ ui: { ...st.ui, subHint: null } }))
     },
 
     dismissShotHint() {

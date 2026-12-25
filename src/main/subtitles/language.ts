@@ -23,7 +23,7 @@ export function languageLabel(code: string, fallback?: string): string {
   return key.toUpperCase()
 }
 
-/** Normalize many language spellings (ISO 639-1/2, OpenSubtitles, Assrt, file suffixes) to a short code. */
+/** Normalize many language spellings (ISO 639-1/2, file suffixes, etc.) to a short code. */
 export function normalizeLanguage(raw?: string | null): string {
   if (!raw) return 'unknown'
   const s = raw.trim().toLowerCase().replace(/_/g, '-')

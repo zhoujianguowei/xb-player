@@ -89,15 +89,23 @@ const GLIBC_LIBS = new Set([
 ])
 
 function bundleLinux() {
-  if (process.platform !== 'linux' || process.arch !== arch) {
-    warn(`当前主机为 ${process.platform}-${process.arch}，无法自动准备 linux-${arch} 的 mpv。`)
-    warn(`请手动把 mpv 放到 resources/bin/${platform}-${arch}/mpv（如需动态库可放在同目录 lib/ 下）。`)
-    return false
-  }
-  const sysMpv = which('mpv') || (fs.existsSync('/usr/bin/mpv') ? '/usr/bin/mpv' : null)
-  if (!sysMpv) {
-    warn('系统中没有找到 mpv。请先安装 mpv（如 sudo apt install mpv）后重新运行本脚本。')
-    return false
+  const overrideMpv = process.env.MPV_BIN_OVERRIDE || ''
+  const extraLibPath = process.env.MPV_EXTRA_LIB_PATH || ''
+  let sysMpv = ''
+  if (overrideMpv) {
+    if (!fs.existsSync(overrideMpv)) throw new Error(`MPV_BIN_OVERRIDE 指向的 mpv 不存在：${overrideMpv}`)
+    sysMpv = overrideMpv
+  } else {
+    if (process.platform !== 'linux' || process.arch !== arch) {
+      warn(`当前主机为 ${process.platform}-${process.arch}，无法自动准备 linux-${arch} 的 mpv。`)
+      warn(`请手动把 mpv 放到 resources/bin/${platform}-${arch}/mpv（如需动态库可放在同目录 lib/ 下）。`)
+      return false
+    }
+    sysMpv = which('mpv') || (fs.existsSync('/usr/bin/mpv') ? '/usr/bin/mpv' : null)
+    if (!sysMpv) {
+      warn('系统中没有找到 mpv。请先安装 mpv（如 sudo apt install mpv）或运行 scripts/build-linux-mpv.sh 构建精简版 mpv。')
+      return false
+    }
   }
   const realMpv = fs.realpathSync(sysMpv)
   fs.rmSync(outDir, { recursive: true, force: true })
@@ -108,7 +116,11 @@ function bundleLinux() {
 
   let lddOut
   try {
-    lddOut = run('ldd', [realMpv])
+    const env = { ...process.env }
+    if (extraLibPath) {
+      env.LD_LIBRARY_PATH = extraLibPath + (env.LD_LIBRARY_PATH ? `:${env.LD_LIBRARY_PATH}` : '')
+    }
+    lddOut = run('ldd', [realMpv], { env })
   } catch (err) {
     throw new Error(`ldd 执行失败：${err.message}`)
   }

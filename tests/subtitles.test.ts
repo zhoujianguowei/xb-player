@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,8 +9,6 @@ import { guessLanguageFromSuffix, matchLocalSubtitle, pickBestLocalSubtitle, sor
 import { extractSubtitlesFromZip, is7zBuffer, isRarBuffer, isZipBuffer } from '../src/main/subtitles/archive'
 import { languageLabel, normalizeLanguage } from '../src/main/subtitles/language'
 import { SubtitleService } from '../src/main/subtitles/service'
-import { openSubtitlesProvider } from '../src/main/subtitles/providers/opensubtitles'
-import { assrtProvider } from '../src/main/subtitles/providers/assrt'
 import type { Settings } from '../src/shared/types'
 import { createDefaultSettings, sanitizeSettings, AppStore } from '../src/main/store'
 
@@ -28,10 +26,6 @@ function makeZip(files: Record<string, Buffer | string>): Buffer {
   }
   return zip.toBuffer()
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
 
 describe('encoding', () => {
   it('decodes UTF-8 (with BOM)', () => {
@@ -183,217 +177,6 @@ describe('SubtitleService', () => {
     expect(locals[0].language).toBe('unknown')
     const loaded = await svc.loadLocalFile(path.join(videoDir, '神雕侠侣-02.srt'))
     expect(fs.readFileSync(loaded.path, 'utf8')).toBe(SAMPLE_SRT)
-    fs.rmSync(tmp, { recursive: true, force: true })
-  })
-})
-
-describe('OpenSubtitles provider', () => {
-  it('searches and maps candidates', async () => {
-    const calls: Array<{ url: string; init?: RequestInit }> = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push({ url: String(url), init })
-        return new Response(
-          JSON.stringify({
-            data: [
-              {
-                id: '1',
-                attributes: {
-                  subtitle_id: '123',
-                  language: 'zh-cn',
-                  download_count: 999,
-                  release: 'Show.S01E02.1080p.WEB-DL',
-                  uploader: { name: 'uploader1' },
-                  feature_details: { title: '神雕侠侣', year: 2024, season_number: 1, episode_number: 2 },
-                  files: [{ file_id: 456, file_name: 'Show.S01E02.zh-cn.srt' }]
-                }
-              }
-            ]
-          }),
-          { status: 200 }
-        )
-      })
-    )
-    const settings = baseSettings({ opensubtitlesApiKey: 'KEY123' })
-    const list = await openSubtitlesProvider.search(
-      { title: '神雕侠侣', season: 1, episode: 2, languages: ['zh-cn', 'en'], type: 'episode' },
-      settings
-    )
-    expect(list).toHaveLength(1)
-    expect(list[0]).toMatchObject({
-      provider: 'opensubtitles',
-      language: 'zh-cn',
-      languageLabel: '简体中文',
-      format: 'srt',
-      downloadCount: 999,
-      fileId: '456',
-      subtitleId: '123',
-      season: 1,
-      episode: 2,
-      year: 2024
-    })
-    const url = new URL(calls[0].url)
-    expect(url.origin + url.pathname).toBe('https://api.opensubtitles.com/api/v1/subtitles')
-    expect(url.searchParams.get('query')).toBe('神雕侠侣')
-    expect(url.searchParams.get('season_number')).toBe('1')
-    expect(url.searchParams.get('episode_number')).toBe('2')
-    expect(url.searchParams.get('type')).toBe('episode')
-    expect(url.searchParams.get('languages')).toBe('zh-cn,en')
-    expect((calls[0].init?.headers as Record<string, string>)['Api-Key']).toBe('KEY123')
-  })
-
-  it('maps HTTP 403 to a friendly error', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ message: 'Invalid Api-Key' }), { status: 403 })))
-    const settings = baseSettings({ opensubtitlesApiKey: 'BAD' })
-    await expect(openSubtitlesProvider.search({ title: 'x', languages: ['en'] }, settings)).rejects.toThrow(/API Key/)
-  })
-
-  it('downloads subtitle through link', async () => {
-    const calls: string[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        calls.push(String(url))
-        if (String(url).includes('/download')) {
-          return new Response(JSON.stringify({ link: 'https://dl.example/file.srt', file_name: 'Movie.zh-cn.srt' }), { status: 200 })
-        }
-        return new Response(Buffer.from(SAMPLE_SRT_UTF8), { status: 200 })
-      })
-    )
-    const settings = baseSettings({ opensubtitlesApiKey: 'KEY' })
-    const res = await openSubtitlesProvider.download(
-      {
-        id: 'opensubtitles:123:456',
-        provider: 'opensubtitles',
-        providerName: 'OpenSubtitles',
-        title: 'Movie',
-        language: 'zh-cn',
-        languageLabel: '简体中文',
-        subtitleId: '123',
-        fileId: '456'
-      },
-      settings
-    )
-    expect(res.filename).toBe('Movie.zh-cn.srt')
-    expect(res.buffer.toString('utf8')).toBe(SAMPLE_SRT_UTF8)
-    expect(calls[1]).toBe('https://dl.example/file.srt')
-  })
-})
-
-describe('Assrt provider', () => {
-  it('searches and maps candidates', async () => {
-    const calls: Array<{ url: string }> = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        calls.push({ url: String(url) })
-        return new Response(
-          JSON.stringify({
-            status: 0,
-            sub: {
-              subs: [
-                {
-                  id: 594897,
-                  native_name: '神雕侠侣 第02集/Return of the Condor Heroes',
-                  videoname: '神雕侠侣.S01E02.1080p',
-                  subtype: 'Subrip(srt)',
-                  vote_score: 12,
-                  release_site: '人人影视',
-                  lang: { desc: '简 双语', langlist: { langchs: true, langeng: true } }
-                }
-              ]
-            }
-          }),
-          { status: 200 }
-        )
-      })
-    )
-    const settings = baseSettings({ assrtToken: 'TOK' })
-    const list = await assrtProvider.search({ title: '神雕侠侣', season: 1, episode: 2, languages: ['zh-cn'] }, settings)
-    expect(list).toHaveLength(1)
-    expect(list[0]).toMatchObject({
-      provider: 'assrt',
-      subtitleId: '594897',
-      title: '神雕侠侣 第02集',
-      language: 'zh-cn',
-      format: 'srt',
-      releaseName: '神雕侠侣.S01E02.1080p',
-      uploader: '人人影视',
-      rating: 12
-    })
-    const url = new URL(calls[0].url)
-    expect(url.host).toBe('api.assrt.net')
-    expect(url.pathname).toBe('/v1/sub/search')
-    expect(url.searchParams.get('token')).toBe('TOK')
-    expect(url.searchParams.get('q')).toBe('神雕侠侣 S01E02')
-    expect(url.searchParams.get('no_muxer')).toBe('1')
-  })
-
-  it('maps API error codes to friendly messages', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 20001 }), { status: 200 })))
-    const settings = baseSettings({ assrtToken: 'BAD' })
-    await expect(assrtProvider.search({ title: '神雕侠侣', languages: ['zh-cn'] }, settings)).rejects.toThrow(/Token/)
-  })
-
-  it('downloads direct subtitle from filelist', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        if (String(url).includes('/v1/sub/detail')) {
-          return new Response(
-            JSON.stringify({
-              status: 0,
-              sub: {
-                subs: [
-                  {
-                    id: 602333,
-                    subtype: 'Subrip(srt)',
-                    filelist: [
-                      { f: 'movie.en.srt', url: 'http://file0.assrt.net/onthefly/1/movie.en.srt?x=1' },
-                      { f: 'movie.zh-cn.srt', url: 'http://file0.assrt.net/onthefly/1/movie.zh-cn.srt?x=1' }
-                    ]
-                  }
-                ]
-              }
-            }),
-            { status: 200 }
-          )
-        }
-        return new Response(Buffer.from(SAMPLE_SRT_UTF8), { status: 200 })
-      })
-    )
-    const settings = baseSettings({ assrtToken: 'TOK' })
-    const res = await assrtProvider.download(
-      {
-        id: 'assrt:602333',
-        provider: 'assrt',
-        providerName: 'Assrt',
-        title: '神雕侠侣',
-        language: 'zh-cn',
-        languageLabel: '简体中文',
-        subtitleId: '602333'
-      },
-      settings
-    )
-    expect(res.buffer.toString('utf8')).toBe(SAMPLE_SRT_UTF8)
-    // prefers srt/ass sorted entry (first .en.srt in our priority sort since both srt)
-    expect(res.filename).toMatch(/^movie\.(en|zh-cn)\.srt$/)
-  })
-})
-
-describe('SubtitleService.search aggregation', () => {
-  it('reports unconfigured providers and aggregates configured ones', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-sub-'))
-    const svc = new SubtitleService(tmp)
-    const settings = baseSettings()
-    const empty = await svc.search({ title: 'x', languages: ['zh-cn'] }, settings)
-    expect(empty.candidates).toHaveLength(0)
-    expect(empty.unconfigured.map((u) => u.provider).sort()).toEqual(['assrt', 'opensubtitles'])
-
-    const info = svc.providerInfos(baseSettings({ assrtToken: 'T' }))
-    expect(info.find((i) => i.id === 'assrt')?.configured).toBe(true)
-    expect(info.find((i) => i.id === 'opensubtitles')?.configured).toBe(false)
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 })

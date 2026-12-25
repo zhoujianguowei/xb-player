@@ -15,7 +15,6 @@ import {
   Plus,
   Repeat,
   Repeat1,
-  Search,
   Settings,
   SkipBack,
   SkipForward,
@@ -215,7 +214,7 @@ export function ContextMenu(): JSX.Element | null {
             <MenuItem key={f.path} icon={<Captions size={14} />} label={`加载 ${f.name}`} onClick={() => { st.closeContextMenu(); void st.loadLocalSubtitle(f, false) }} />
           ))}
           <MenuItem icon={<FilePlus2 size={15} />} label="添加本地字幕..." onClick={() => { st.closeContextMenu(); void st.addSubtitleFileDialog() }} />
-          <MenuItem icon={<Search size={15} />} label="在线搜索字幕..." onClick={() => { st.closeContextMenu(); st.openModal('subtitle') }} />
+          <MenuItem icon={<Captions size={15} />} label="字幕列表..." onClick={() => { st.closeContextMenu(); st.openModal('subtitle') }} />
           <Divider />
           <MenuItem label="字幕延迟 -0.5 秒" hint={`当前 ${subDelay > 0 ? '+' : ''}${subDelay}s`} disabled={!loaded} onClick={() => st.setSubDelay(-0.5)} />
           <MenuItem label="字幕延迟 +0.5 秒" disabled={!loaded} onClick={() => st.setSubDelay(0.5)} />

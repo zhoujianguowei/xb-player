@@ -24,25 +24,9 @@ import {
 import { useAppStore } from '../store'
 
 export function Hints(): JSX.Element {
-  const subHint = useAppStore((s) => s.ui.subHint)
   const shotHint = useAppStore((s) => s.ui.shotHint)
   return (
     <div className="hints">
-      {subHint && (
-        <div className="hint-line">
-          <button
-            className="hint-text yellow"
-            onClick={() => {
-              useAppStore.getState().openModal('subtitle')
-            }}
-          >
-            {subHint}
-          </button>
-          <button className="hint-close" title="关闭提示" onClick={() => useAppStore.getState().dismissSubHint()}>
-            <X size={13} />
-          </button>
-        </div>
-      )}
       {shotHint && (
         <div className="hint-line">
           <button

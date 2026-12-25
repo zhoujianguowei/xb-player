@@ -26,12 +26,8 @@ export const IPC = {
   MEDIA_TO_ITEM: 'media:to-item',
 
   // subtitles
-  SUB_PROVIDERS: 'sub:providers',
-  SUB_SEARCH: 'sub:search',
-  SUB_DOWNLOAD: 'sub:download',
   SUB_LOCALS: 'sub:locals',
   SUB_LOAD_LOCAL: 'sub:load-local',
-  SUB_PREPARE_EXTERNAL: 'sub:prepare-external',
 
   // store
   STORE_GET_STATE: 'store:get-state',
