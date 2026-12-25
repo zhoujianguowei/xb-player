@@ -53,21 +53,37 @@ export function resolveMpvBinary(): ResolvedBinary {
 /**
  * Build the environment for launching a bundled mpv:
  *  - Linux:   prepend <dir>/lib to LD_LIBRARY_PATH
- *  - macOS:   prepend <dir>/lib to DYLD_LIBRARY_PATH
+ *  - macOS:   prepend <dir>/lib to DYLD_LIBRARY_PATH and point Vulkan at the
+ *             bundled MoltenVK ICD (Resources/vulkan/icd.d/MoltenVK_icd.json)
  *  - Windows: DLLs live next to mpv.exe and are found automatically
  */
 export function getMpvEnv(bin: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base }
   if (process.platform !== 'linux' && process.platform !== 'darwin') return env
-  const libDir = path.join(path.dirname(bin), 'lib')
+  const binDir = path.dirname(bin)
+  const libDir = path.join(binDir, 'lib')
   try {
-    if (!fs.existsSync(libDir)) return env
+    if (fs.existsSync(libDir)) {
+      const key = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'
+      const existing = base[key]
+      env[key] = existing && !existing.split(':').includes(libDir) ? `${libDir}:${existing}` : libDir
+    }
   } catch {
-    return env
+    // ignore missing lib dir
   }
-  const key = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'
-  const existing = base[key]
-  env[key] = existing && !existing.split(':').includes(libDir) ? `${libDir}:${existing}` : libDir
+  if (process.platform === 'darwin') {
+    const icd = path.join(binDir, 'Resources', 'vulkan', 'icd.d', 'MoltenVK_icd.json')
+    try {
+      if (fs.existsSync(icd)) {
+        for (const key of ['VK_DRIVER_FILES', 'VK_ICD_FILENAMES']) {
+          const existing = base[key]
+          env[key] = existing && !existing.split(':').includes(icd) ? `${icd}:${existing}` : icd
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
   return env
 }
 

@@ -4,14 +4,18 @@
  * packaged builds are self-contained and end users do not need to install mpv.
  *
  * Usage:
- *   node scripts/prepare-mpv.mjs [--platform=linux|win32|darwin] [--arch=x64|arm64] [--force]
+ *   node scripts/prepare-mpv.mjs [--platform=linux|win32|darwin] [--arch=x64|arm64] [--force] [--mac-archive]
  *
  * Behaviour:
  *   - linux (native host):  copies the system mpv plus all non-glibc shared libraries into
  *                           resources/bin/linux-<arch>/{mpv,lib/*.so*}
  *   - win32:                on Windows copies mpv.exe from PATH; on other hosts tries to download
  *                           the latest shinchiro/mpv-winbuild-cmake build from GitHub (needs 7z)
- *   - darwin (native mac):  copies Homebrew/system mpv and its dylibs (rewrites install names)
+ *   - darwin:               with --mac-archive downloads the official mpv macOS release zip
+ *                           (mpv-v0.42.0-macos-15-{intel,arm}.zip) and preserves its bundle layout
+ *                           (<out>/mpv, lib/, Frameworks/libMoltenVK.dylib, Resources/vulkan/);
+ *                           otherwise copies Homebrew/system mpv and its dylibs (rewrites install
+ *                           names), falling back to the official release archive when no mpv is found.
  *
  * If a platform cannot be prepared automatically a warning is printed and packaging continues
  * (the app will fall back to a system mpv at runtime, or you can place mpv manually).
@@ -37,6 +41,7 @@ const hasFlag = (name) => argv.includes(`--${name}`)
 const platform = option('platform', process.platform)
 const arch = option('arch', process.arch === 'arm64' ? 'arm64' : 'x64')
 const force = hasFlag('force')
+const macArchive = hasFlag('mac-archive') || process.env.MPV_MAC_ARCHIVE === '1'
 const exeName = platform === 'win32' ? 'mpv.exe' : 'mpv'
 const outDir = path.join(ROOT, 'resources', 'bin', `${platform}-${arch}`)
 const target = path.join(outDir, exeName)
@@ -234,6 +239,98 @@ async function bundleWindows() {
       }
     }
     log(`win32-${arch}: 已打包 mpv.exe（附带 ${count} 个文件）→ ${path.relative(ROOT, outDir)}`)
+    return true
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// macOS: official mpv release archive (Intel + Apple Silicon)
+// Downloads mpv-v0.42.0-macos-15-{intel,arm}.zip, which contains mpv.app with
+// Contents/MacOS/{mpv,lib/*}, Frameworks/libMoltenVK.dylib and a Vulkan ICD json.
+// The binary already references @executable_path/lib/*, so copying the layout as
+// <out>/{mpv,lib,Frameworks,Resources} is enough; no install_name_tool needed.
+// ---------------------------------------------------------------------------
+async function bundleMacFromRelease() {
+  const version = process.env.MPV_MACOS_VERSION || 'v0.42.0'
+  const archTag = arch === 'arm64' ? 'arm' : 'intel'
+  const url =
+    process.env.MPV_MACOS_URL ||
+    `https://github.com/mpv-player/mpv/releases/download/${version}/mpv-${version}-macos-15-${archTag}.zip`
+  log(`darwin-${arch}: 从官方 Release 下载 ${url} ...`)
+  const archiveBuf = await fetchBuffer(url)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-mpv-mac-'))
+  try {
+    const archive = path.join(tmp, 'mpv.zip')
+    fs.writeFileSync(archive, archiveBuf)
+    const extractDir = path.join(tmp, 'extract')
+    fs.mkdirSync(extractDir, { recursive: true })
+    const unzip = which('unzip') || '/usr/bin/unzip'
+    run(unzip, ['-q', '-o', archive, '-d', extractDir], { timeout: 300000 })
+    const tarball = listFiles(extractDir).find((f) => path.basename(f) === 'mpv.tar.gz')
+    if (!tarball) throw new Error('macOS mpv 压缩包中未找到 mpv.tar.gz')
+    run('tar', ['-xzf', tarball, '-C', extractDir], { timeout: 300000 })
+
+    const contents = path.join(extractDir, 'mpv.app', 'Contents')
+    const srcBin = path.join(contents, 'MacOS', 'mpv')
+    const srcLib = path.join(contents, 'MacOS', 'lib')
+    const srcFrameworks = path.join(contents, 'Frameworks')
+    const srcVulkan = path.join(contents, 'Resources', 'vulkan')
+    if (!fs.existsSync(srcBin)) throw new Error('macOS mpv 压缩包中未找到 mpv.app/Contents/MacOS/mpv')
+    if (!fs.existsSync(srcLib)) throw new Error('macOS mpv 压缩包中未找到 mpv.app/Contents/MacOS/lib')
+
+    fs.rmSync(outDir, { recursive: true, force: true })
+    fs.mkdirSync(path.join(outDir, 'lib'), { recursive: true })
+    fs.copyFileSync(srcBin, target)
+    fs.chmodSync(target, 0o755)
+
+    let libCount = 0
+    let bytes = fs.statSync(target).size
+    for (const ent of fs.readdirSync(srcLib, { withFileTypes: true })) {
+      if (!ent.isFile() || ent.name.startsWith('._') || ent.name === '.gitkeep') continue
+      const dest = path.join(outDir, 'lib', ent.name)
+      fs.copyFileSync(path.join(srcLib, ent.name), dest)
+      fs.chmodSync(dest, 0o755)
+      libCount++
+      bytes += fs.statSync(dest).size
+    }
+    if (fs.existsSync(srcFrameworks)) {
+      const fwDest = path.join(outDir, 'Frameworks')
+      fs.mkdirSync(fwDest, { recursive: true })
+      for (const ent of fs.readdirSync(srcFrameworks, { withFileTypes: true })) {
+        if (!ent.isFile() || ent.name.startsWith('._')) continue
+        const dest = path.join(fwDest, ent.name)
+        fs.copyFileSync(path.join(srcFrameworks, ent.name), dest)
+        fs.chmodSync(dest, 0o755)
+        bytes += fs.statSync(dest).size
+      }
+    }
+    if (fs.existsSync(srcVulkan)) {
+      fs.cpSync(srcVulkan, path.join(outDir, 'Resources', 'vulkan'), { recursive: true })
+    }
+
+    let versionLine = ''
+    if (process.platform === 'darwin') {
+      // Best-effort ad-hoc signing after copying so Gatekeeper/AMFI accepts them.
+      const signFiles = [target, ...listFiles(path.join(outDir, 'lib'))]
+      const fwDir = path.join(outDir, 'Frameworks')
+      if (fs.existsSync(fwDir)) signFiles.push(...listFiles(fwDir))
+      for (const file of signFiles) {
+        try {
+          run('codesign', ['--force', '--sign', '-', '--timestamp=none', file])
+        } catch {
+          // ad-hoc signing is best effort
+        }
+      }
+      const env = { ...process.env, DYLD_LIBRARY_PATH: path.join(outDir, 'lib') }
+      versionLine = run(target, ['--version'], { env, stdio: ['ignore', 'pipe', 'pipe'] }).split(/\r?\n/)[0] ?? ''
+      const vdHelp = run(target, ['--no-config', '--vd=help'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+      if (!/\blibdav1d\b/.test(vdHelp)) throw new Error('随包 mpv 未包含 libdav1d AV1 解码器')
+    }
+    log(
+      `darwin-${arch}: 已打包 ${versionLine || version} + ${libCount} 个 dylib（${mb(bytes)}，官方 Release 构建）→ ${path.relative(ROOT, outDir)}`
+    )
     return true
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
@@ -467,8 +564,10 @@ async function main() {
   try {
     if (platform === 'linux') bundleLinux()
     else if (platform === 'win32') await bundleWindows()
-    else if (platform === 'darwin') bundleMac()
-    else warn(`不支持的平台：${platform}`)
+    else if (platform === 'darwin') {
+      if (macArchive) await bundleMacFromRelease()
+      else if (!bundleMac()) await bundleMacFromRelease()
+    } else warn(`不支持的平台：${platform}`)
   } catch (err) {
     warn(`自动准备 ${platform}-${arch} 的 mpv 失败：${err instanceof Error ? err.message : String(err)}`)
     warn('打包仍会继续；运行时会回退到系统 PATH 中的 mpv。也可以手动把 mpv 放到 ' + path.relative(ROOT, outDir) + '/')

@@ -1,3 +1,29 @@
+# 小白影音 — GitHub Releases
+#
+# 触发规则：只有推送到 `release/**` 分支（如 release/v0.1.0）会构建并发布；
+# 也可在 Actions 页面手动触发并填写 tag。版本号 = `release/` 之后的分支名
+# （`release/v0.1.0` → `v0.1.0`）。每次发版只保留本次 Release：全部平台构建
+# 校验成功后才删除仓库里所有历史 Release（连同 tag），再发布本次版本；
+# 同一分支重复推送即重新发布。任何平台失败都不会动历史 Release。
+#
+# 构建平台（均随包内置 mpv）：
+#   linux-x64   ubuntu-22.04
+#   win32-x64   windows-latest
+#   darwin-arm64 macos-15
+#   darwin-x64  macos-15-intel
+# 注意：macOS 不使用 `macos-14` 标签（GitHub 托管 runner 不支持）；macOS 仅产出
+# `.dmg`（不生成 zip）。随包 mpv 由 prepare-mpv 下载官方 Release 的
+# macos-15-arm / macos-15-intel 构建（自带 libdav1d、MoltenVK 与 Vulkan ICD）。
+#
+# 不使用 actions/upload-artifact：私有仓库免费版 Actions artifact 存储只有 500 MB，
+# 而一次发版的 4 个平台安装包约 1.2 GB，上传必然触发 "Artifact storage quota has been hit"。
+# 各平台构建、校验完成后直接上传到 staging draft Release（Release 资产不占
+# Actions 存储配额），全部成功后再清理历史 Release 并把草稿发布为正式版本。
+#
+# 可选 Secrets（缺失时自动跳过，不影响产出）：
+#   APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID  macOS 签名+公证
+#   WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD                    Windows 代码签名
+
 name: Build and Release
 
 on:
@@ -15,38 +41,42 @@ permissions:
   contents: write
 
 jobs:
-  meta:
-    name: Resolve release tag
+  # 创建 staging 草稿 Release（使用唯一临时 tag），保存 release id 供后续 job 使用。
+  prepare:
+    name: Create staging draft release
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.resolve.outputs.tag }}
+      release_id: ${{ steps.create.outputs.release_id }}
+      version: ${{ steps.create.outputs.version }}
     steps:
-      - id: resolve
-        shell: bash
+      - name: Create staging draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -eu
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
+            VERSION="${{ inputs.tag }}"
           else
-            # 分支 release/v0.1.0 -> Release tag v0.1.0
-            BRANCH="${GITHUB_REF_NAME}"
-            case "$BRANCH" in
-              release/*) TAG="${BRANCH#release/}" ;;
-              *)
-                echo "仅 release/* 分支支持自动发布，当前分支：$BRANCH" >&2
-                exit 1
-                ;;
-            esac
+            VERSION="${GITHUB_REF_NAME#release/}"
           fi
-          if [ -z "$TAG" ]; then
-            echo "无法解析 Release tag" >&2
-            exit 1
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Release tag: $TAG"
+          case "$VERSION" in ''|*[!A-Za-z0-9._-]*) echo "非法版本号: $VERSION"; exit 1;; esac
+          STAGE_TAG="staging-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          RELEASE_ID=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$STAGE_TAG" \
+            -f target_commitish="$GITHUB_SHA" \
+            -f name="staging $VERSION" \
+            -f body="staging build for $VERSION" \
+            -F draft=true \
+            --jq '.id')
+          [ -n "$RELEASE_ID" ] || { echo "创建 staging draft release 失败"; exit 1; }
+          echo "staging draft release id=$RELEASE_ID (version=$VERSION)"
+          echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: meta
     name: Build ${{ matrix.name }}
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -54,15 +84,19 @@ jobs:
           - name: linux-x64
             os: ubuntu-22.04
             dir: linux-x64
-            artifact: linux-x64
+            arch: x64
           - name: win32-x64
             os: windows-latest
             dir: win32-x64
-            artifact: win32-x64
+            arch: x64
           - name: darwin-arm64
             os: macos-15
             dir: darwin-arm64
-            artifact: darwin-arm64
+            arch: arm64
+          - name: darwin-x64
+            os: macos-15-intel
+            dir: darwin-x64
+            arch: x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -83,10 +117,6 @@ jobs:
             libgl1-mesa-dev libegl1-mesa-dev \
             libasound2-dev libpulse-dev libva-dev libvdpau-dev
 
-      - name: Install macOS mpv
-        if: runner.os == 'macOS'
-        run: brew install mpv
-
       - name: Install dependencies
         run: npm ci
 
@@ -104,15 +134,20 @@ jobs:
         shell: bash
         run: |
           PLATFORM="${{ runner.os == 'Windows' && 'win32' || 'darwin' }}"
-          ARCH="${{ matrix.name == 'darwin-arm64' && 'arm64' || 'x64' }}"
-          node scripts/prepare-mpv.mjs --platform "$PLATFORM" --arch "$ARCH" --force
+          ARCH="${{ matrix.arch }}"
+          EXTRA=""
+          if [ "$PLATFORM" = "darwin" ]; then EXTRA="--mac-archive"; fi
+          node scripts/prepare-mpv.mjs --platform "$PLATFORM" --arch "$ARCH" --force $EXTRA
           ls -la "resources/bin/${{ matrix.dir }}"
           if [ "${{ runner.os }}" = "Windows" ]; then
             test -f "resources/bin/${{ matrix.dir }}/mpv.exe"
             "resources/bin/${{ matrix.dir }}/mpv.exe" --version | head -n 1
+            "resources/bin/${{ matrix.dir }}/mpv.exe" --no-config --vd=help | grep -q 'libdav1d'
           else
             test -x "resources/bin/${{ matrix.dir }}/mpv"
+            test -d "resources/bin/${{ matrix.dir }}/lib"
             DYLD_LIBRARY_PATH="$PWD/resources/bin/${{ matrix.dir }}/lib" "resources/bin/${{ matrix.dir }}/mpv" --version | head -n 1
+            DYLD_LIBRARY_PATH="$PWD/resources/bin/${{ matrix.dir }}/lib" "resources/bin/${{ matrix.dir }}/mpv" --no-config --vd=help | grep -q 'libdav1d'
           fi
 
       - name: Build Linux packages
@@ -144,36 +179,94 @@ jobs:
               "$MPV_BIN" --version | head -n 1
               "$MPV_BIN" --no-config --vd=help | grep -q 'libdav1d'
               ;;
-            darwin-arm64)
-              MPV_DIR="release/mac-arm64/小白影音.app/Contents/Resources/bin/darwin-arm64"
+            darwin-arm64|darwin-x64)
+              if [ "${{ matrix.name }}" = "darwin-arm64" ]; then
+                MPV_DIR="release/mac-arm64/小白影音.app/Contents/Resources/bin/darwin-arm64"
+              else
+                MPV_DIR="release/mac/小白影音.app/Contents/Resources/bin/darwin-x64"
+              fi
               MPV_BIN="$MPV_DIR/mpv"
               test -x "$MPV_BIN"
               test -d "$MPV_DIR/lib"
+              test -f "$MPV_DIR/Frameworks/libMoltenVK.dylib"
+              test -f "$MPV_DIR/Resources/vulkan/icd.d/MoltenVK_icd.json"
               export DYLD_LIBRARY_PATH="$PWD/$MPV_DIR/lib"
               "$MPV_BIN" --version | head -n 1
               "$MPV_BIN" --no-config --vd=help | grep -q 'libdav1d'
               ;;
           esac
 
-      - name: Publish release assets
-        shell: bash
+      - name: Upload installers to staging release
+        run: node scripts/upload-release.mjs
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.meta.outputs.tag }}
-          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+
+  # 所有平台构建并校验通过后才发布；删除全部历史 Release/tag，再把本次草稿发布为正式版本。
+  publish:
+    name: Publish release
+    needs: [prepare, build]
+    if: needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Publish release (purge historical releases)
         run: |
-          files=()
-          for f in release/*.AppImage release/*.deb release/*.exe release/*.dmg; do
-            if [ -f "$f" ]; then files+=("$f"); fi
+          set -eu
+          case "$VERSION" in ''|*[!A-Za-z0-9._-]*) echo "非法版本号: $VERSION"; exit 1;; esac
+          echo "发布版本: $VERSION (draft release id=$RELEASE_ID)"
+
+          # 确认草稿里 5 类安装包齐全（AppImage / deb / setup.exe / arm64.dmg / x64.dmg；不生成 zip）
+          ASSET_NAMES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --jq '.[].name')
+          echo "已上传资产:"
+          printf '%s\n' "$ASSET_NAMES"
+          for pattern in '\.AppImage$' '\.deb$' '\.exe$' '-arm64\.dmg$' '-x64\.dmg$'; do
+            printf '%s\n' "$ASSET_NAMES" | grep -Eq "$pattern" || { echo "缺少安装包类型: $pattern"; exit 1; }
           done
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No release files found in release/"
-            exit 1
-          fi
-          printf 'Uploading to %s:\n' "$TAG"
-          printf '  %s\n' "${files[@]}"
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber
-          else
-            gh release create "$TAG" "${files[@]}" --repo "$REPO" --title "小白影音 $TAG" --generate-notes
-          fi
+
+          # 每次发版只保留本次 Release：删除除本次草稿外的所有历史 Release（含 draft）
+          RELEASE_IDS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.id != $RELEASE_ID) | .id")
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            echo "删除历史 Release id=$id"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" >/dev/null || exit 1
+          done <<< "$RELEASE_IDS"
+
+          # 清理所有历史 tag（草稿尚未创建 tag），避免旧 tag 残留或指向旧 commit
+          TAG_REFS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags" --jq '.[].ref')
+          while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            echo "删除历史 tag $ref"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/${ref#refs/}" >/dev/null || exit 1
+          done <<< "$TAG_REFS"
+
+          # 发布草稿：把临时 staging tag 改名为最终版本号并公开
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -f tag_name="$VERSION" \
+            -f name="小白影音 $VERSION" \
+            -f body="小白影音 $VERSION — Windows / macOS（Apple Silicon / Intel）/ Linux 安装包，内置 mpv，开箱即用。" \
+            -F draft=false \
+            -F prerelease=false \
+            -f make_latest=true \
+            --jq '{id, tag_name, draft, html_url}'
+          echo "Release $VERSION 已发布"
+
+  # 任一平台失败时清理本次 staging 草稿，历史 Release 保持不变。
+  cleanup-staging:
+    name: Clean up staging draft
+    needs: [prepare, build]
+    if: always() && needs.prepare.result == 'success' && needs.build.result != 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+    steps:
+      - name: Delete staging draft release
+        run: |
+          set -eu
+          [ -n "$RELEASE_ID" ] || exit 0
+          echo "构建失败（build=${{ needs.build.result }}），清理 staging draft release id=$RELEASE_ID；历史 Release 保留"
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" >/dev/null || true

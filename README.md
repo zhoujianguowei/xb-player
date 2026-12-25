@@ -20,7 +20,7 @@
 - **mpv** 播放内核（Linux 随包编译 0.34.1，Windows/macOS 随包使用当前 0.42.x 构建）——**随安装包一起分发**：
   - `npm run pack:*` 之前会自动执行 `scripts/prepare-mpv.mjs`，把 mpv 准备到 `resources/bin/<platform>-<arch>/`，再由 electron-builder 复制进安装包（`resources/bin/`）
   - Linux：推荐先运行 `npm run build:mpv`（`scripts/build-linux-mpv.sh`），用精简配置编译 FFmpeg 4.4.2（保留解码器/解封装/滤镜，启用 `libdav1d` 支持 AV1 软解，仅启用 PNG 编码器用于截图）与 mpv 0.34.1（开启 X11/GLX/EGL、ALSA/PulseAudio、VAAPI/VDPAU、libass，保留 Lua 以支持 `--osc`/`--load-scripts` 等选项；关闭 JS 脚本、Wayland、Vulkan、DVD/蓝光、网络等），随包体积约 38 MB（含 `libdav1d`；原系统 mpv 方案约 200+ MB）；运行时应用通过 `LD_LIBRARY_PATH` 加载随包动态库，构建脚本会自动校验 `mpv --version` 与 `libdav1d` 解码器。若未构建精简版，`prepare-mpv` 会回退为复制系统 mpv（`sudo apt install mpv`）及其全部非 glibc 动态库
-  - macOS：自动复制 Homebrew mpv 及其 dylib，并用 `install_name_tool` 改写加载路径
+  - macOS：`prepare-mpv` 优先复制 Homebrew/系统 mpv 的 dylib 并用 `install_name_tool` 改写加载路径；本机没有 mpv 或使用 `--mac-archive`（CI 默认）时，下载 mpv 官方 Release 构建（`mpv-v0.42.0-macos-15-arm.zip` / `mpv-v0.42.0-macos-15-intel.zip`，需 macOS 15+），保留其 `mpv`、`lib/`、`Frameworks/libMoltenVK.dylib` 与 `Resources/vulkan/icd.d/MoltenVK_icd.json` 目录结构；可用 `MPV_MACOS_VERSION` 或 `MPV_MACOS_URL` 覆盖版本与下载地址
   - Windows：自动从 shinchiro/mpv-winbuild-cmake 下载最新完整构建并解压（需要 `7z`/`7za`，可用环境变量 `MPV_WIN_URL` 指定镜像 URL），或直接复制 PATH 中已有的 `mpv.exe`
   - 开发模式（未运行 prepare-mpv）会回退到系统 `PATH` 中的 mpv；也可手动把 mpv 放到 `resources/bin/<platform>-<arch>/`，详见 [`resources/bin/README.md`](resources/bin/README.md)
 - Linux 桌面环境需为 **X11 或 XWayland**：mpv 的 `--wid` 原生窗口嵌入依赖 X11，应用启动时已强制 `ozone-platform=x11`（Wayland 会话下会通过 XWayland 运行，需要系统已启用 XWayland），并让 mpv 使用 `--gpu-context=x11` 以避免部分环境下自动 GL 探测失败。
@@ -170,7 +170,7 @@ src/
   shared/                      主进程/渲染进程共享类型与 IPC 通道
 tests/                         vitest 单元测试（42 个）
 resources/bin/                 随包 mpv 目录（由 scripts/prepare-mpv.mjs 生成，见其 README）
-scripts/                       prepare-mpv.mjs（随包 mpv 准备）、build-linux-mpv.sh（精简 Linux mpv 构建）、install-linux.mjs（用户级安装）
+scripts/                       prepare-mpv.mjs（随包 mpv 准备）、build-linux-mpv.sh（精简 Linux mpv 构建）、install-linux.mjs（用户级安装）、upload-release.mjs（上传安装包到 staging draft Release）
 build/                         应用图标（icon.png / icon.ico）
 electron-builder.yml          多平台打包配置
 ```
@@ -248,14 +248,14 @@ npm run prepare-mpv -- --platform win32 --arch x64 --force
 
 ### macOS：生成 .dmg 安装包
 
-环境要求：macOS 12+（Apple Silicon 或 Intel，与目标架构一致）、Xcode Command Line Tools（提供 `otool`、`install_name_tool`、`codesign`）、Homebrew、Node.js 22 LTS。
+环境要求：macOS 15+（Apple Silicon 或 Intel，与目标架构一致；随包 mpv 官方构建要求 macOS 15+）、Xcode Command Line Tools（提供 `otool`、`install_name_tool`、`codesign`）、Node.js 22 LTS。无需安装 Homebrew mpv（如本机已安装 Homebrew/系统 mpv，`prepare-mpv` 默认也会复制它；传入 `--mac-archive` 可强制使用官方 mpv 构建）。
 
 ```bash
-# 首次需要：安装命令行工具与 mpv（自带全部 dylib 依赖）
 xcode-select --install
-brew install mpv
-
 npm install
+npm run pack:mac
+# 强制下载官方 mpv macOS Release 构建（Apple Silicon 或 Intel 按当前主机架构选择）
+npm run prepare-mpv -- --platform darwin --force --mac-archive
 npm run pack:mac
 ```
 
@@ -265,18 +265,26 @@ npm run pack:mac
 - Intel：`release/XiaobaiPlayer-0.1.0-x64.dmg`
 - 中间产物：`release/mac-arm64/小白影音.app` 或 `release/mac/小白影音.app`
 
-随包 mpv 准备说明（macOS）：`prepare-mpv --platform darwin` 会自动查找 `PATH`、`/opt/homebrew/bin/mpv` 或 `/usr/local/bin/mpv`，递归把 mpv 的非系统 dylib 复制到 `resources/bin/darwin-<arch>/lib/`，用 `install_name_tool` 将依赖路径改写为 `@loader_path/...`，并用 `codesign --sign -` 做 ad-hoc 签名；运行时 `src/main/mpvBinary.ts` 会自动注入 `DYLD_LIBRARY_PATH`。强制重新生成：
+随包 mpv 准备说明（macOS）：
+
+- 默认优先查找 `PATH`、`/opt/homebrew/bin/mpv` 或 `/usr/local/bin/mpv`：递归把 mpv 的非系统 dylib 复制到 `resources/bin/darwin-<arch>/lib/`，用 `install_name_tool` 将依赖路径改写为 `@loader_path/...`，并用 `codesign --sign -` 做 ad-hoc 签名
+- 若本机没有 mpv，或启用 `--mac-archive`（CI 默认），则下载 mpv 官方 Release 构建（默认 `v0.42.0` 的 `mpv-v0.42.0-macos-15-{arm,intel}.zip`），解压并保留官方目录结构：`resources/bin/darwin-<arch>/{mpv,lib/,Frameworks/libMoltenVK.dylib,Resources/vulkan/icd.d/MoltenVK_icd.json}`，随后做 ad-hoc 签名并校验 `--version` 与 `libdav1d` AV1 解码器；可用 `MPV_MACOS_VERSION` / `MPV_MACOS_URL` 覆盖版本或下载地址
+- 运行时 `src/main/mpvBinary.ts` 会自动注入 `DYLD_LIBRARY_PATH`，并把 `VK_DRIVER_FILES` / `VK_ICD_FILENAMES` 指向随包 `MoltenVK_icd.json`
+
+强制重新生成：
 
 ```bash
 npm run prepare-mpv -- --force
+npm run prepare-mpv -- --platform darwin --force --mac-archive
 ```
 
 补充说明：
 
-- `electron-builder.yml` 中 `mac.target` 为 `dmg` 且未固定 `arch`，默认只打包当前主机架构；需要同时提供 arm64 与 x64 两个 dmg 时，请分别在 Apple Silicon 与 Intel 构建机（或对应架构的 Node / Homebrew 环境）上执行 `npm run pack:mac`
+- `electron-builder.yml` 中 `mac.target` 为 `dmg` 且未固定 `arch`，默认只打包当前主机架构；需要同时提供 arm64 与 x64 两个 dmg 时，请分别在 Apple Silicon 与 Intel 构建机上执行 `npm run pack:mac`（CI 已同时包含两种架构 runner）
+- macOS 仅生成 `.dmg`（不生成 `.zip`）
 - 默认未配置 Apple Developer 签名与公证：其他 Mac 首次打开可能被 Gatekeeper 拦截，可右键 → 打开，或在“系统设置 → 隐私与安全性”中放行（必要时执行 `xattr -cr "/Applications/小白影音.app"`）；正式分发建议准备 Developer ID 证书并配置 `CSC_LINK`、`CSC_KEY_PASSWORD` 及公证相关环境变量（`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID` 等）
 - 必须在 macOS 上生成 dmg（依赖 `hdiutil` 等 macOS 工具），Linux / Windows 上无法直接产出 dmg
-- 如果无法使用 Homebrew mpv，也可以手动把 mpv 及其 dylib 放到 `resources/bin/darwin-<arch>/`（详见 [`resources/bin/README.md`](resources/bin/README.md)），但推荐使用脚本自动收集依赖
+- 如果无法联网下载官方 mpv 且本机也没有 Homebrew mpv，可以手动把 mpv 及其 dylib 放到 `resources/bin/darwin-<arch>/`（详见 [`resources/bin/README.md`](resources/bin/README.md)），但推荐让脚本自动准备
 
 ### Linux：生成 AppImage / deb 或本地安装
 
@@ -308,7 +316,7 @@ ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
 
 ### 自动发布 GitHub Releases（GitHub Actions）
 
-仓库内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在 Linux / Windows / macOS（Apple Silicon，macos-15）三种 GitHub 托管 runner 上分别构建并上传安装包到 GitHub Releases：
+仓库内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在 Linux x64 / Windows x64 / macOS（Apple Silicon，macos-15）/ macOS（Intel，macos-15-intel）四个 GitHub 托管 runner 上分别构建并上传安装包到 GitHub Releases：
 
 - **自动触发**：只有推送到 `release/**` 形式的分支（如 `release/v0.1.0`）才会触发构建，其他分支和 tag 推送不会触发；Release tag 由分支名去掉 `release/` 前缀得到（`release/v0.1.0` → `v0.1.0`）：
 
@@ -321,12 +329,13 @@ ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
 - **发布产物**：
   - Linux：`XiaobaiPlayer-0.1.0-x86_64.AppImage`、`XiaobaiPlayer-0.1.0-amd64.deb`
   - Windows：`XiaobaiPlayer-0.1.0-setup.exe`
-  - macOS：`XiaobaiPlayer-0.1.0-arm64.dmg`（Apple Silicon；Intel 版 dmg 请在 Intel Mac 上按上文命令本地构建，CI 未包含 Intel runner，因为 GitHub 的 Intel macOS runner 上 Homebrew 需从源码编译 mpv，耗时过长）
-- 工作流会先运行 `npm run typecheck`、`npm test`；Linux 任务在 runner 上安装编译依赖（含 `libdav1d-dev`）并执行 `scripts/build-linux-mpv.sh` 生成精简版 mpv（约 38 MB，替代原先 200+ MB 的系统 mpv 动态库），Windows/macOS 任务用 `prepare-mpv` 准备随包 mpv；打包完成后工作流会校验三个平台安装目录中的 `mpv` 可执行 `--version` 且包含 `libdav1d` AV1 解码器；随后各构建任务直接调用 `gh release upload --clobber` 将产物上传到对应 tag 的 Release（Release 不存在时自动创建），不占用 Actions artifacts 存储配额
+  - macOS：`XiaobaiPlayer-0.1.0-arm64.dmg`（Apple Silicon，macos-15）与 `XiaobaiPlayer-0.1.0-x64.dmg`（Intel，macos-15-intel）；仅生成 dmg，不生成 zip
+- 工作流会先运行 `npm run typecheck`、`npm test`；Linux 任务在 runner 上安装编译依赖（含 `libdav1d-dev`）并执行 `scripts/build-linux-mpv.sh` 生成精简版 mpv（约 38 MB，替代原先 200+ MB 的系统 mpv 动态库），Windows/macOS 任务用 `prepare-mpv` 准备随包 mpv（macOS 使用 `--mac-archive` 下载官方 `v0.42.0` 的 arm64/intel 构建，自带 `libdav1d`、MoltenVK 与 Vulkan ICD）；打包完成后工作流会校验四个平台安装目录中的 `mpv` 可执行 `--version` 且包含 `libdav1d` AV1 解码器
+- 发布流程不使用 `actions/upload-artifact`：私有仓库 Actions artifact 配额有限，而一次发版 4 个平台安装包约 1.2 GB。`prepare` job 先创建唯一临时 tag 的 staging draft Release，各平台构建校验完成后由 `scripts/upload-release.mjs` 直接把安装包上传为该草稿的资产（Release 资产不占 Actions 存储配额）；全部平台成功后 `publish` job 确认 5 类安装包齐全，删除仓库中所有历史 Release 与 tag，再将草稿改名为最终版本号并公开（每次发版只保留本次 Release）；任一平台失败则由 `cleanup-staging` 删除本次草稿，历史 Release 保持不变
 
 ### 跨平台说明
 
 - 本项目在 Linux X11 环境下完成开发与验证，已验证 `release/linux-unpacked`、AppImage、deb 与用户级安装（含 AV1/Opus、H.264/AAC、内嵌字幕、GBK 本地字幕、快捷键、截图、自动连播等项目）
-- Windows / macOS 由 GitHub Actions CI 构建安装包，并校验随包 `mpv` 可运行且包含 `libdav1d` AV1 解码器，但未在开发机上实机启动验证。由于 mpv 使用 `--wid` 嵌入：Windows 上由 mpv 创建子窗口；macOS 上 mpv 不支持 `--wid`（会以独立窗口显示视频），因此 macOS 的窗口嵌入与界面联动仍需后续适配。如遇嵌入或打包问题，可优先检查 `src/main/windows.ts` 中 overlay 的父子窗口与全屏逻辑，以及 `resources/bin` 中的 mpv 是否与目标架构和依赖匹配
+- Windows / macOS 由 GitHub Actions CI 构建安装包（macOS 同时构建 Apple Silicon 与 Intel 两种 dmg，仅产出 dmg 不产出 zip），并校验随包 `mpv` 可运行且包含 `libdav1d` AV1 解码器（macOS 还校验 `libMoltenVK.dylib` 与 `MoltenVK_icd.json` 就位），但未在开发机上实机启动验证。由于 mpv 使用 `--wid` 嵌入：Windows 上由 mpv 创建子窗口；macOS 上 mpv 不支持 `--wid`（会以独立窗口显示视频），因此 macOS 的窗口嵌入与界面联动仍需后续适配。如遇嵌入或打包问题，可优先检查 `src/main/windows.ts` 中 overlay 的父子窗口与全屏逻辑，以及 `resources/bin` 中的 mpv 是否与目标架构和依赖匹配
 - 手动放置 mpv 的目录约定、来源与许可说明见 [`resources/bin/README.md`](resources/bin/README.md)
 - **mpv 采用 GPLv2+ 许可**：随包分发 mpv 时需遵守 GPL 相关义务（提供许可证文本与对应源码获取方式）
