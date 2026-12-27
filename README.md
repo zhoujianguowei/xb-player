@@ -339,3 +339,13 @@ ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ npm run pack:linux
 - Windows / macOS 由 GitHub Actions CI 构建安装包（macOS 同时构建 Apple Silicon 与 Intel 两种 dmg，仅产出 dmg 不产出 zip），并校验随包 `mpv` 可运行且包含 `libdav1d` AV1 解码器（macOS 还校验 `libMoltenVK.dylib` 与 `MoltenVK_icd.json` 就位），但未在开发机上实机启动验证。由于 mpv 使用 `--wid` 嵌入：Windows 上由 mpv 创建子窗口；macOS 上 mpv 不支持 `--wid`（会以独立窗口显示视频），因此 macOS 的窗口嵌入与界面联动仍需后续适配。如遇嵌入或打包问题，可优先检查 `src/main/windows.ts` 中 overlay 的父子窗口与全屏逻辑，以及 `resources/bin` 中的 mpv 是否与目标架构和依赖匹配
 - 手动放置 mpv 的目录约定、来源与许可说明见 [`resources/bin/README.md`](resources/bin/README.md)
 - **mpv 采用 GPLv2+ 许可**：随包分发 mpv 时需遵守 GPL 相关义务（提供许可证文本与对应源码获取方式）
+
+## 许可证
+
+本仓库代码为**所有权利保留**（`package.json` 声明 `UNLICENSED`）：未经版权人书面许可，任何人不得使用、复制、修改或再分发本仓库代码。
+
+第三方组件不受此限，按其各自许可证分发：
+
+- 随包 mpv 播放内核：许可说明见上文「跨平台说明」与 [`resources/bin/README.md`](resources/bin/README.md)；macOS 内嵌播放运行时为 LGPL 兼容的源码构建（mpv `-Dgpl=false`、FFmpeg `--disable-gpl --disable-nonfree`），对应源码信息见构建产物 `runtime-manifest.json`
+- `scripts/embedded-mpv/` 下 vendored 自 IPTVnator 的脚本与 mpv 补丁：MIT，完整许可文本与署名见 [`scripts/embedded-mpv/ATTRIBUTION.md`](scripts/embedded-mpv/ATTRIBUTION.md)
+- Electron / React 等依赖：MIT 等各自开源许可证

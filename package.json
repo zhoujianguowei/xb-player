@@ -7,7 +7,7 @@
     "name": "小白影音",
     "email": "xiaobai-player@users.noreply.github.com"
   },
-  "license": "MIT",
+  "license": "UNLICENSED",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",
