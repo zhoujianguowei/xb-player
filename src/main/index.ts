@@ -281,17 +281,54 @@ async function onReady(): Promise<void> {
   mpv.onEvent = (ev: MpvEvent) => sendOrQueue(IPC.MPV_EVENT, ev)
   mpv.onTick = (tick: MpvTick) => sendOrQueue(IPC.MPV_TICK, tick)
 
-  try {
-    await mpv.start({
-      mpvPath,
-      wid: windows.getWid(),
-      hwdec: store.settings.hwdec,
-      logFile: path.join(app.getPath('userData'), 'mpv.log')
-    })
-  } catch (err) {
-    mpvStartupError = `无法启动播放内核 mpv（${mpvPath}）：${(err as Error).message}`
-    const ev: MpvEvent = { type: 'process-error', message: mpvStartupError }
-    sendOrQueue(IPC.MPV_EVENT, ev)
+  // macOS：优先用原生插件（进程内 libmpv + render API）在应用窗口内播放。
+  // mpv 官方 macOS 二进制忽略 --wid（上游 PR mpv#19011 未合并），子进程模式
+  // 会弹出独立 mpv 窗口；内嵌失败时仍回退到该模式（旧行为），不至于无法播放。
+  let embeddedStarted = false
+  if (process.platform === 'darwin') {
+    const mainWin = windows.mainWindow
+    if (mainWin && !mainWin.isDestroyed()) {
+      const sync = (): void => mpv?.syncVideoSurface()
+      mainWin.on('resize', sync)
+      mainWin.on('resized', sync)
+      mainWin.on('enter-full-screen', sync)
+      mainWin.on('leave-full-screen', sync)
+      mainWin.on('minimize', () => mpv?.setVideoSurfaceVisible(false))
+      mainWin.on('restore', () => {
+        mpv?.setVideoSurfaceVisible(true)
+        mpv?.syncVideoSurface()
+      })
+    }
+    const viewHandle = windows.getNativeViewHandle()
+    if (viewHandle != null) {
+      try {
+        await mpv.startEmbedded({
+          viewHandle,
+          hwdec: store.settings.hwdec,
+          logFile: path.join(app.getPath('userData'), 'mpv.log')
+        })
+        embeddedStarted = true
+        // 内嵌模式实际使用随包 libmpv，其版本可能与子进程二进制不同。
+        const ver = await mpv.getProperty('mpv-version')
+        if (typeof ver === 'string' && ver) mpvVersion = ver
+      } catch (err) {
+        console.warn('[mpv] 内嵌播放启动失败，回退到独立 mpv 窗口：', (err as Error).message)
+      }
+    }
+  }
+  if (!embeddedStarted) {
+    try {
+      await mpv.start({
+        mpvPath,
+        wid: windows.getWid(),
+        hwdec: store.settings.hwdec,
+        logFile: path.join(app.getPath('userData'), 'mpv.log')
+      })
+    } catch (err) {
+      mpvStartupError = `无法启动播放内核 mpv（${mpvPath}）：${(err as Error).message}`
+      const ev: MpvEvent = { type: 'process-error', message: mpvStartupError }
+      sendOrQueue(IPC.MPV_EVENT, ev)
+    }
   }
 }
 

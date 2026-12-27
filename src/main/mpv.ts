@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { MpvEvent, MpvTick } from '../shared/types'
 import { getMpvEnv } from './mpvBinary'
+import { loadEmbeddedMpvAddon, EmbeddedMpvPlayer } from './mpvAddon'
 
 interface PendingRequest {
   resolve: (value: any) => void
@@ -43,12 +44,21 @@ export interface MpvStartOptions {
   extraArgs?: string[]
 }
 
+export interface MpvEmbeddedStartOptions {
+  /** Electron 主窗口 NSView 指针（macOS 内嵌播放的宿主视图） */
+  viewHandle: bigint
+  hwdec: boolean
+  logFile?: string
+  extraOptions?: Record<string, string>
+}
+
 export class MpvController {
   onEvent: ((ev: MpvEvent) => void) | null = null
   onTick: ((tick: MpvTick) => void) | null = null
 
   private proc: ChildProcess | null = null
   private socket: net.Socket | null = null
+  private embedded: EmbeddedMpvPlayer | null = null
   private sockPath = ''
   private readBuffer = ''
   private connected = false
@@ -128,15 +138,7 @@ export class MpvController {
     this.exitCode = null
     this.spawnError = null
     this.recentLogs = []
-    this.logFile = opts.logFile || ''
-    if (this.logFile) {
-      try {
-        fs.mkdirSync(path.dirname(this.logFile), { recursive: true })
-        fs.writeFileSync(this.logFile, '')
-      } catch {
-        this.logFile = ''
-      }
-    }
+    this.initLogFile(opts.logFile)
     this.sockPath = this.makeSocketPath()
     this.cleanupSocketFile()
     const args: string[] = [
@@ -226,6 +228,84 @@ export class MpvController {
       }
     }
     this.startTick()
+  }
+
+  /**
+   * macOS 内嵌播放：进程内 libmpv，经原生插件把视频渲染进 Electron 窗口
+   * （mpv 官方 macOS 二进制忽略 --wid，只能走 render API 嵌入）。
+   * 失败时抛错，由调用方回退到 start() 子进程模式。
+   */
+  async startEmbedded(opts: MpvEmbeddedStartOptions): Promise<void> {
+    this.stopping = false
+    this.connected = false
+    this.exited = false
+    this.exitCode = null
+    this.spawnError = null
+    this.recentLogs = []
+    this.fileLoaded = false
+    this.initLogFile(opts.logFile)
+
+    const addon = loadEmbeddedMpvAddon()
+    if (!addon) {
+      throw new Error('内嵌播放插件不可用（未构建或加载失败）')
+    }
+
+    const player = new EmbeddedMpvPlayer(
+      addon,
+      addon.createPlayer({
+        viewHandle: opts.viewHandle,
+        hwdec: opts.hwdec ? 'auto-safe' : 'no',
+        logFile: opts.logFile,
+        extraOptions: opts.extraOptions,
+        onEventLine: (line) => this.onEmbeddedLine(line)
+      })
+    )
+    this.embedded = player
+    this.connected = true
+
+    for (const [id, name] of OBSERVED_PROPERTIES) {
+      try {
+        await this.command(['observe_property', id, name])
+      } catch (err) {
+        console.warn(`[mpv] observe_property ${name} failed:`, (err as Error).message)
+      }
+    }
+    this.startTick()
+  }
+
+  private initLogFile(logFile?: string): void {
+    this.logFile = logFile || ''
+    if (this.logFile) {
+      try {
+        fs.mkdirSync(path.dirname(this.logFile), { recursive: true })
+        fs.writeFileSync(this.logFile, '')
+      } catch {
+        this.logFile = ''
+      }
+    }
+  }
+
+  /** 内嵌插件事件行：与 JSON IPC 输出同构，直接复用 socket 模式的解析逻辑。 */
+  private onEmbeddedLine(line: string): void {
+    if (!this.embedded || this.stopping) return
+    // 内嵌模式没有 stderr 捕获：warn 级日志经 log-message 事件进入 recentLogs，
+    // 供启动/播放失败的诊断信息使用（socket 模式则来自 stderr）。
+    if (line.includes('"log-message"')) {
+      try {
+        const msg = JSON.parse(line)
+        if (msg.event === 'log-message') {
+          const text = String(msg.text ?? '').trim()
+          if (text) {
+            this.recentLogs.push(text)
+            if (this.recentLogs.length > 80) this.recentLogs.shift()
+          }
+          return
+        }
+      } catch {
+        // 解析失败则按普通行处理
+      }
+    }
+    this.onLine(line)
   }
 
   private makeSocketPath(): string {
@@ -398,16 +478,30 @@ export class MpvController {
 
   command(cmd: unknown[]): Promise<any> {
     return new Promise((resolve, reject) => {
-      if (!this.socket || !this.connected) {
-        reject(new Error('mpv 未连接'))
-        return
-      }
       const id = ++this.reqId
       const timer = setTimeout(() => {
         this.pending.delete(id)
         reject(new Error(`mpv 命令超时：${String(cmd[0])}`))
       }, COMMAND_TIMEOUT_MS)
       this.pending.set(id, { resolve, reject, timer })
+      const player = this.embedded
+      if (player) {
+        // 内嵌模式：命令经原生插件直达 libmpv，回复以 JSON 行走同一解析管线。
+        try {
+          player.sendCommand(id, cmd)
+        } catch (err) {
+          clearTimeout(timer)
+          this.pending.delete(id)
+          reject(err as Error)
+        }
+        return
+      }
+      if (!this.socket || !this.connected) {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        reject(new Error('mpv 未连接'))
+        return
+      }
       try {
         this.socket.write(`${JSON.stringify({ command: cmd, request_id: id })}\n`)
       } catch (err) {
@@ -482,6 +576,16 @@ export class MpvController {
   killNow(): void {
     this.stopping = true
     this.stopTick()
+    const player = this.embedded
+    if (player) {
+      this.embedded = null
+      this.connected = false
+      this.fileLoaded = false
+      this.rejectAllPending(new Error('mpv 已退出'))
+      // 内嵌模式无子进程：直接销毁 libmpv 会话（同步、防死锁时序在插件内保证）。
+      player.destroy()
+      return
+    }
     try {
       if (this.socket && this.connected) {
         this.socket.write(`${JSON.stringify({ command: ['quit'] })}\n`)
@@ -501,5 +605,15 @@ export class MpvController {
     this.socket?.destroy()
     this.socket = null
     this.cleanupSocketFile()
+  }
+
+  /** 窗口尺寸变化后同步内嵌视频视图（仅内嵌模式有效）。 */
+  syncVideoSurface(): void {
+    this.embedded?.syncSize()
+  }
+
+  /** 窗口最小化/恢复时暂停或恢复内嵌视频的绘制（仅内嵌模式有效）。 */
+  setVideoSurfaceVisible(visible: boolean): void {
+    this.embedded?.setRenderVisible(visible)
   }
 }

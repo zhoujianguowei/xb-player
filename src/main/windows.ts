@@ -334,6 +334,23 @@ export class WindowManager {
     return String(buf.readUInt32LE(0))
   }
 
+  /**
+   * macOS 内嵌播放用：主窗口的 NSView 指针（Electron 36+ 在 macOS 上
+   * getNativeWindowHandle() 返回 NSView*）。非 macOS 或窗口未就绪返回 null。
+   */
+  getNativeViewHandle(): bigint | null {
+    if (process.platform !== 'darwin') return null
+    const main = this.mainWindow
+    if (!main || main.isDestroyed()) return null
+    try {
+      const buf = main.getNativeWindowHandle()
+      if (!buf || buf.length < 8) return null
+      return buf.readBigUInt64LE(0)
+    } catch {
+      return null
+    }
+  }
+
   getState(): WindowState {
     const main = this.mainWindow
     return {

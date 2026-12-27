@@ -15,6 +15,13 @@
 # `.dmg`（不生成 zip）。随包 mpv 由 prepare-mpv 下载官方 Release 的
 # macos-15-arm / macos-15-intel 构建（自带 libdav1d、MoltenVK 与 Vulkan ICD）。
 #
+# macOS 内嵌播放：mpv 官方 macOS 二进制忽略 --wid（会弹独立窗口），因此 macOS
+# 额外从源码构建 LGPL 兼容的 libmpv 运行时 + Node-API 原生插件（scripts/
+# build-macos-libmpv.mjs / stage-macos-embedded.mjs，参照 IPTVnator 的 MIT 方案），
+# 视频在应用窗口内渲染。运行时构建约 30-60 分钟/架构，用 actions/cache 按
+# 「脚本+补丁哈希 × 架构」缓存；源码版本全部固定并校验 SHA-256（清单见随包
+# embedded/runtime-manifest.json，满足 LGPL 源码对应要求）。
+#
 # 不使用 actions/upload-artifact：私有仓库免费版 Actions artifact 存储只有 500 MB，
 # 而一次发版的 4 个平台安装包约 1.2 GB，上传必然触发 "Artifact storage quota has been hit"。
 # 各平台构建、校验完成后直接上传到 staging draft Release（Release 资产不占
@@ -150,6 +157,38 @@ jobs:
             DYLD_LIBRARY_PATH="$PWD/resources/bin/${{ matrix.dir }}/lib" "resources/bin/${{ matrix.dir }}/mpv" --no-config --vd=help | grep -q 'libdav1d'
           fi
 
+      # ---- macOS 内嵌播放运行时（libmpv + 原生插件）----
+      # 缓存键 = 构建脚本/补丁内容哈希 × 架构 × deployment target；
+      # 命中缓存时跳过 brew 安装与源码构建（约 30-60 分钟）。
+      - name: Compute libmpv runtime cache key (macOS)
+        if: runner.os == 'macOS'
+        id: libmpv-key
+        shell: bash
+        run: |
+          set -eu
+          HASH=$(cat scripts/build-macos-libmpv.mjs scripts/embedded-mpv/*.mjs scripts/embedded-mpv/patches/mpv/*.patch | sha256sum | cut -d' ' -f1)
+          echo "key=libmpv-${HASH}-${{ matrix.arch }}-${MACOSX_DEPLOYMENT_TARGET:-11.0}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache libmpv runtime (macOS)
+        if: runner.os == 'macOS'
+        id: libmpv-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/libmpv-${{ matrix.arch }}
+          key: ${{ steps.libmpv-key.outputs.key }}
+
+      - name: Install macOS build tools (macOS)
+        if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
+        run: brew install meson ninja pkg-config
+
+      - name: Build libmpv runtime from source (macOS)
+        if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
+        run: node scripts/build-macos-libmpv.mjs ${{ matrix.arch }} ".cache/libmpv-${{ matrix.arch }}"
+
+      - name: Stage embedded playback runtime (macOS)
+        if: runner.os == 'macOS'
+        run: node scripts/stage-macos-embedded.mjs --required --arch ${{ matrix.arch }}
+
       - name: Build Linux packages
         if: runner.os == 'Linux'
         run: npm run pack:linux
@@ -194,6 +233,12 @@ jobs:
               export DYLD_LIBRARY_PATH="$PWD/$MPV_DIR/lib"
               "$MPV_BIN" --version | head -n 1
               "$MPV_BIN" --no-config --vd=help | grep -q 'libdav1d'
+              # 内嵌播放运行时（视频渲染进应用窗口）：插件 + libmpv 闭包 + 许可证清单
+              EMB_DIR="$MPV_DIR/embedded"
+              test -f "$EMB_DIR/xiaobai_mpv.node"
+              test -f "$EMB_DIR/lib/libmpv.2.dylib"
+              test -f "$EMB_DIR/runtime-manifest.json"
+              node -e "const m = require(process.argv[1]); if (!m.isSupported() || typeof m.createPlayer !== 'function') { throw new Error('插件接口校验失败'); }" "$EMB_DIR/xiaobai_mpv.node"
               ;;
           esac
 

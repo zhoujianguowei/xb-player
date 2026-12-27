@@ -11,3 +11,6 @@ resources/bin/*/*
 
 # mpv build cache
 .cache/
+
+# node-gyp output for the macOS embedded playback addon
+native/build/

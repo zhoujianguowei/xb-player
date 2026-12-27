@@ -18,10 +18,13 @@
     "test:watch": "vitest",
     "prepare-mpv": "node scripts/prepare-mpv.mjs",
     "build:mpv": "bash scripts/build-linux-mpv.sh",
+    "build:libmpv:mac": "node scripts/build-macos-libmpv.mjs",
+    "stage:embedded:mac": "node scripts/stage-macos-embedded.mjs",
+    "rebuild:native:mac": "node-gyp rebuild --directory=native",
     "pack:linux": "node scripts/prepare-mpv.mjs --platform linux && electron-vite build && electron-builder --linux --publish never",
     "pack:linux:dir": "node scripts/prepare-mpv.mjs --platform linux && electron-vite build && electron-builder --linux dir --publish never",
     "pack:win": "node scripts/prepare-mpv.mjs --platform win32 && electron-vite build && electron-builder --win --publish never",
-    "pack:mac": "node scripts/prepare-mpv.mjs --platform darwin && electron-vite build && electron-builder --mac --publish never",
+    "pack:mac": "node scripts/prepare-mpv.mjs --platform darwin && node scripts/stage-macos-embedded.mjs && electron-vite build && electron-builder --mac --publish never",
     "install:local": "npm run pack:linux:dir && node scripts/install-linux.mjs"
   },
   "dependencies": {
@@ -39,6 +42,8 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "lucide-react": "^0.562.0",
+    "node-addon-api": "^8.9.2",
+    "node-gyp": "^13.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.0",
