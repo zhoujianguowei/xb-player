@@ -290,14 +290,14 @@ void emitLine(const std::shared_ptr<PlayerState> &state, std::string line) {
     // tick 轮询补齐；回复丢失由 TS 侧 15s 超时兜底）。
     const napi_status status = tsfn->NonBlockingCall(
         [line](Napi::Env env, Napi::Function callback) {
-            callback(Napi::String::New(env, line));
+            callback({Napi::String::New(env, line)});
         });
     if (status != napi_ok) {
         static std::atomic<uint64_t> dropped{0};
         const uint64_t count = dropped.fetch_add(1) + 1;
         if (count <= 5 || count % 256 == 0) {
-            fprintf(stderr, "[xiaobai-mpv] 事件投递失败（%s），累计丢弃 %llu 条\n",
-                    napi_status_to_string(status), static_cast<unsigned long long>(count));
+            fprintf(stderr, "[xiaobai-mpv] 事件投递失败（napi_status=%d），累计丢弃 %llu 条\n",
+                    static_cast<int>(status), static_cast<unsigned long long>(count));
         }
     }
 }
@@ -747,7 +747,7 @@ bool napiValueToNode(const Napi::Value &value, mpv_node &out) {
     }
     if (value.IsBigInt()) {
         out.format = MPV_FORMAT_INT64;
-        out.u.int64 = static_cast<int64_t>(value.As<Napi::BigInt>().Int64Value());
+        out.u.int64 = static_cast<int64_t>(value.As<Napi::BigInt>().Int64Value(nullptr));
         return true;
     }
     if (value.IsNull() || value.IsUndefined()) {
@@ -898,13 +898,13 @@ std::shared_ptr<PlayerState> createPlayerState(Napi::Env env,
     uintptr_t viewHandleValue = 0;
     const Napi::Value handleValue = options.Get("viewHandle");
     if (handleValue.IsBigInt()) {
-        viewHandleValue = static_cast<uintptr_t>(handleValue.As<Napi::BigInt>().Uint64Value());
+        viewHandleValue = static_cast<uintptr_t>(handleValue.As<Napi::BigInt>().Uint64Value(nullptr));
     } else if (handleValue.IsNumber()) {
         viewHandleValue = static_cast<uintptr_t>(handleValue.As<Napi::Number>().DoubleValue());
     } else {
         throw Napi::TypeError::New(env, "viewHandle 必须是 BigInt（NSView 指针）。");
     }
-    NSView *__bridge parentView =
+    NSView *parentView =
         reinterpret_cast<NSView *>(reinterpret_cast<void *>(viewHandleValue));
     if (!parentView) {
         throw Napi::Error::New(env, "无效的 Electron 窗口句柄（NSView 为空）。");
@@ -1011,7 +1011,7 @@ void dispatchCommand(const std::shared_ptr<PlayerState> &state, long long reques
             return true;
         }
         if (value.IsBigInt()) {
-            out = static_cast<int64_t>(value.As<Napi::BigInt>().Int64Value());
+            out = static_cast<int64_t>(value.As<Napi::BigInt>().Int64Value(nullptr));
             return true;
         }
         return false;
@@ -1268,7 +1268,7 @@ Napi::Value SyncSize(const Napi::CallbackInfo &info) {
 Napi::Value SetRenderVisible(const Napi::CallbackInfo &info) {
     const auto state = getSessionOrThrow(info.Env(), info, 0);
     if (info.Length() < 2 || !info[1].IsBoolean()) {
-        throw Napi::TypeError::New(env, "setRenderVisible 需要 (sessionId, visible)。");
+        throw Napi::TypeError::New(info.Env(), "setRenderVisible 需要 (sessionId, visible)。");
     }
     const bool visible = info[1].As<Napi::Boolean>().Value();
     if (state->renderVisible.exchange(visible) != visible && visible) {
