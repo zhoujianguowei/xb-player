@@ -215,7 +215,10 @@ jobs:
             win32-x64)
               MPV_BIN=release/win-unpacked/resources/bin/win32-x64/mpv.exe
               test -f "$MPV_BIN"
-              test -f "$(dirname "$MPV_BIN")/vulkan-1.dll"
+              # shinchiro 的 mpv.exe 是静态构建，随包仅有 d3dcompiler_43.dll，不携带 vulkan-1.dll
+              # （Electron 45 的 dist 也不再提供该文件，copyElectronVulkanLoader 实为空操作）。
+              # Vulkan VO 缺失时 mpv 自动回退 direct3d，libdav1d 软解 AV1 也不依赖 vulkan-1.dll；
+              # mpv.exe 能否正常加载由下面的 --version 实测兜底，故不再强制校验该文件存在。
               "$MPV_BIN" --version | head -n 1
               "$MPV_BIN" --no-config --vd=help | grep -q 'libdav1d'
               ;;
