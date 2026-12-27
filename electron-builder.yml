@@ -36,6 +36,25 @@ linux:
   category: AudioVideo
   synopsis: 跨平台 PC 视频播放器
   description: 基于 mpv 的跨平台视频播放器，支持全格式播放、同目录剧集自动连播与本地字幕自动匹配加载。
+  # .desktop 的 MimeType：文件管理器据此在右键「打开方式」中列出小白影音
+  mimeTypes:
+    - video/mp4
+    - video/x-m4v
+    - video/x-matroska
+    - video/x-msvideo
+    - video/quicktime
+    - video/x-ms-wmv
+    - video/x-ms-asf
+    - video/x-flv
+    - video/x-f4v
+    - application/vnd.rn-realmedia
+    - application/vnd.rn-realmedia-vbr
+    - video/mp2t
+    - video/mpeg
+    - video/webm
+    - video/ogg
+    - video/3gpp
+    - video/3gpp2
   artifactName: XiaobaiPlayer-${version}-${arch}.${ext}
   desktop:
     entry:
@@ -64,3 +83,145 @@ mac:
   icon: build/icon.png
   category: public.app-category.video
   artifactName: XiaobaiPlayer-${version}-${arch}.${ext}
+
+# 跨平台文件关联（与 src/renderer/src/utils.ts 的 VIDEO_EXTS + episodeParser 的 f4p 一致）：
+# - macOS：生成 CFBundleDocumentTypes，Finder 右键「打开方式」显示小白影音；
+#   rank: Alternate 表示不抢占系统默认关联，role: Viewer 表示只读播放。
+# - Windows：NSIS 安装时写注册表，右键菜单注册「Open with 小白影音」。
+# - Linux：mimeType 生成 shared-mime-info 包并写入 .desktop MimeType（见 linux.mimeTypes）。
+fileAssociations:
+  - ext: mp4
+    name: MP4 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mp4
+  - ext: m4v
+    name: M4V 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/x-m4v
+  - ext: mkv
+    name: Matroska 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/x-matroska
+  - ext: avi
+    name: AVI 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/x-msvideo
+  - ext: mov
+    name: QuickTime 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/quicktime
+  - ext: wmv
+    name: Windows Media 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/x-ms-wmv
+  - ext: flv
+    name: Flash 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/x-flv
+  - ext: f4v
+    name: Flash MP4 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/x-f4v
+  - ext: f4p
+    name: Flash MP4 保护视频
+    role: Viewer
+    rank: Alternate
+  - ext: rm
+    name: RealMedia 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: application/vnd.rn-realmedia
+  - ext: rmvb
+    name: RealMedia 视频（RMVB）
+    role: Viewer
+    rank: Alternate
+    mimeType: application/vnd.rn-realmedia-vbr
+  - ext: ts
+    name: MPEG 传输流
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mp2t
+  - ext: m2ts
+    name: BD AVCHD 传输流
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mp2t
+  - ext: mts
+    name: AVCHD 传输流
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mp2t
+  - ext: tp
+    name: MPEG 传输流（TP）
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mp2t
+  - ext: trp
+    name: MPEG 传输流（TRP）
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mp2t
+  - ext: dat
+    name: MPEG 视频数据（VCD）
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mpeg
+  - ext: mpg
+    name: MPEG 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mpeg
+  - ext: mpeg
+    name: MPEG 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mpeg
+  - ext: vob
+    name: DVD VOB 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/mpeg
+  - ext: webm
+    name: WebM 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/webm
+  - ext: ogv
+    name: Ogg 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/ogg
+  - ext: ogm
+    name: Ogg Media 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/ogg
+  - ext: 3gp
+    name: 3GP 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/3gpp
+  - ext: 3g2
+    name: 3G2 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/3gpp2
+  - ext: divx
+    name: DivX 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/x-msvideo
+  - ext: asf
+    name: ASF 视频
+    role: Viewer
+    rank: Alternate
+    mimeType: video/x-ms-asf
+
