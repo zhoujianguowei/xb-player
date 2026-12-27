@@ -111,8 +111,11 @@ input {
   overflow: hidden;
   color: var(--text);
 }
-.app.fullscreen.idle {
-  cursor: none;
+/* 空闲（无鼠标活动）时隐藏光标：窗口模式与全屏一致。
+   含子元素，避免按钮/播放列表项的 cursor:pointer 让光标继续可见。 */
+.app.idle,
+.app.idle * {
+  cursor: none !important;
 }
 
 .chrome-hidden {
