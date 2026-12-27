@@ -898,14 +898,29 @@ std::shared_ptr<PlayerState> createPlayerState(Napi::Env env,
     uintptr_t viewHandleValue = 0;
     const Napi::Value handleValue = options.Get("viewHandle");
     if (handleValue.IsBigInt()) {
-        viewHandleValue = static_cast<uintptr_t>(handleValue.As<Napi::BigInt>().Uint64Value(nullptr));
+        // napi_get_value_bigint_uint64 在部分 Electron/Node 运行时对合法 BigInt 也返回
+        // napi_invalid_arg（JS 侧表现为 "Invalid argument"），改用底层
+        // napi_get_value_bigint_words 提取 64 位字，兼容性更好。
+        int signBit = 0;
+        size_t wordCount = 0;
+        napi_status st =
+            napi_get_value_bigint_words(env, handleValue, nullptr, &wordCount, nullptr);
+        if (st != napi_ok || wordCount < 1 || wordCount > 8) {
+            throw Napi::Error::New(env, "viewHandle（BigInt）无法解析为指针。");
+        }
+        uint64_t words[8] = {0};
+        st = napi_get_value_bigint_words(env, handleValue, &signBit, &wordCount, words);
+        if (st != napi_ok) {
+            throw Napi::Error::New(env, "读取 viewHandle（BigInt）失败。");
+        }
+        viewHandleValue = static_cast<uintptr_t>(words[0]);
     } else if (handleValue.IsNumber()) {
         viewHandleValue = static_cast<uintptr_t>(handleValue.As<Napi::Number>().DoubleValue());
     } else {
         throw Napi::TypeError::New(env, "viewHandle 必须是 BigInt（NSView 指针）。");
     }
-    NSView *parentView =
-        reinterpret_cast<NSView *>(reinterpret_cast<void *>(viewHandleValue));
+    // Electron getNativeWindowHandle() 返回裸 NSView 指针；ARC 下 void*→ObjC 指针需 __bridge。
+    NSView *parentView = (__bridge NSView *)(reinterpret_cast<void *>(viewHandleValue));
     if (!parentView) {
         throw Napi::Error::New(env, "无效的 Electron 窗口句柄（NSView 为空）。");
     }
@@ -921,9 +936,11 @@ std::shared_ptr<PlayerState> createPlayerState(Napi::Env env,
         dispatch_queue_create("com.xiaobai.player.embedded-mpv.render", DISPATCH_QUEUE_SERIAL);
 
     // TSFN 必须在主线程创建；事件线程与命令回复都经它回 JS 主线程。
+    // initial_thread_count 必须 ≥1：传 0 时 napi_create_threadsafe_function 返回
+    // napi_invalid_arg（JS 侧表现为 "Invalid argument"），会话创建直接失败。
     const Napi::Function onEventLine = options.Get("onEventLine").As<Napi::Function>();
     state->tsfn = std::make_unique<Napi::ThreadSafeFunction>(Napi::ThreadSafeFunction::New(
-        env, onEventLine, "xiaobai-mpv-events", 1024, 0));
+        env, onEventLine, "xiaobai-mpv-events", 1024, 1));
 
     if (!createOpenGLView(state)) {
         destroyState(state);
