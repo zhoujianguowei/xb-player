@@ -385,7 +385,7 @@ void consumeHiddenFrame(const std::shared_ptr<PlayerState> &state) {
 }
 
 void renderOpenGLFrame(const std::shared_ptr<PlayerState> &state) {
-    if (!state || !state->renderContext || !state->glContext) {
+    if (!state || state->destroyed.load() || !state->renderContext || !state->glContext) {
         return;
     }
 
@@ -455,16 +455,32 @@ void scheduleRender(const std::shared_ptr<PlayerState> &state) {
     if (!state || !state->renderQueue || !state->renderContext) {
         return;
     }
+    // 销毁后不再排入新渲染任务：防止销毁与渲染队列上 pending block 的竞态
+    // （崩溃报告曾见 render 队列 block 内对失效 state 的原子写 SIGSEGV）。
+    if (state->destroyed.load()) {
+        return;
+    }
     if (state->renderScheduled.exchange(true)) {
         return;
     }
+    // ObjC block 按值捕获 C++ 引用参数时实际捕获的是指向调用方 shared_ptr 的
+    // 指针：本函数返回后该栈对象即失效，block 异步执行时读到悬垂栈内存
+    // （崩溃报告中的 null/野指针 renderContext 均源于此）。改为堆持有副本、
+    // block 只捕获指针，执行时再取出强引用并释放堆持有。
+    auto owner = new std::shared_ptr<PlayerState>(state);
     dispatch_async(state->renderQueue, ^{
-        renderOpenGLFrame(state);
-        state->renderScheduled.store(false);
+        std::shared_ptr<PlayerState> owned(*owner);
+        delete owner;
+        renderOpenGLFrame(owned);
+        // 防御：捕获失效（空/已销毁）时直接退出，避免对失效指针做成员写。
+        if (!owned || owned->destroyed.load()) {
+            return;
+        }
+        owned->renderScheduled.store(false);
         // 渲染期间 mpv 可能又通告了新帧；重新排入队列（而不是在此循环），
         // 保证销毁时 dispatch_sync(renderQueue) 能在两帧之间插队。
-        if (state->renderNeeded.load() || state->redrawPending.load()) {
-            scheduleRender(state);
+        if (owned->renderNeeded.load() || owned->redrawPending.load()) {
+            scheduleRender(owned);
         }
     });
 }
