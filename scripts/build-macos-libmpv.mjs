@@ -136,7 +136,7 @@ function run(command, commandArgs, options = {}) {
     log(`${command} ${commandArgs.join(' ')}`);
     const result = spawnSync(command, commandArgs, {
         cwd: options.cwd ?? workspaceRoot,
-        env: options.env ?? buildEnv(),
+        env: options.env ?? buildEnv(currentPrefix),
         stdio: 'inherit',
         ...options,
     });
@@ -156,8 +156,15 @@ function commandExists(command) {
     return result.status === 0;
 }
 
-function buildEnv(prefix) {
+function buildEnv(prefix = '') {
     const { GH_TOKEN: _githubToken, ...environment } = process.env;
+    if (!prefix) {
+        // prefix 尚未确定（下载/解压阶段）：干净的宿主环境 + deployment target
+        return {
+            ...environment,
+            MACOSX_DEPLOYMENT_TARGET: macosDeploymentTarget,
+        };
+    }
     const pkgConfigDirs = [
         path.join(prefix, 'lib', 'pkgconfig'),
         path.join(prefix, 'share', 'pkgconfig'),
