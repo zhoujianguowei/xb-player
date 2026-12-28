@@ -104,40 +104,48 @@ function registerIpc(): void {
 
   // ---- dialogs ----
   ipcMain.handle(IPC.DIALOG_OPEN_FILES, async () => {
-    const res = await dialog.showOpenDialog(wm().mainWindow!, {
-      title: '打开文件',
-      properties: ['openFile', 'multiSelections'],
-      filters: [
-        { name: '视频文件', extensions: [...VIDEO_EXTENSIONS] },
-        { name: '所有文件', extensions: ['*'] }
-      ]
+    return wm().withNativeDialog(async (parent) => {
+      const res = await dialog.showOpenDialog(parent!, {
+        title: '打开文件',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: '视频文件', extensions: [...VIDEO_EXTENSIONS] },
+          { name: '所有文件', extensions: ['*'] }
+        ]
+      })
+      return res.canceled ? [] : res.filePaths
     })
-    return res.canceled ? [] : res.filePaths
   })
   ipcMain.handle(IPC.DIALOG_OPEN_FOLDER, async () => {
-    const res = await dialog.showOpenDialog(wm().mainWindow!, {
-      title: '打开文件夹',
-      properties: ['openDirectory']
+    return wm().withNativeDialog(async (parent) => {
+      const res = await dialog.showOpenDialog(parent!, {
+        title: '打开文件夹',
+        properties: ['openDirectory']
+      })
+      return res.canceled || !res.filePaths.length ? null : res.filePaths[0]
     })
-    return res.canceled || !res.filePaths.length ? null : res.filePaths[0]
   })
   ipcMain.handle(IPC.DIALOG_OPEN_SUBTITLE, async () => {
-    const res = await dialog.showOpenDialog(wm().mainWindow!, {
-      title: '添加本地字幕',
-      properties: ['openFile'],
-      filters: [
-        { name: '字幕文件', extensions: ['srt', 'ass', 'ssa', 'vtt', 'sub', 'idx', 'sup'] },
-        { name: '所有文件', extensions: ['*'] }
-      ]
+    return wm().withNativeDialog(async (parent) => {
+      const res = await dialog.showOpenDialog(parent!, {
+        title: '添加本地字幕',
+        properties: ['openFile'],
+        filters: [
+          { name: '字幕文件', extensions: ['srt', 'ass', 'ssa', 'vtt', 'sub', 'idx', 'sup'] },
+          { name: '所有文件', extensions: ['*'] }
+        ]
+      })
+      return res.canceled || !res.filePaths.length ? null : res.filePaths[0]
     })
-    return res.canceled || !res.filePaths.length ? null : res.filePaths[0]
   })
   ipcMain.handle(IPC.DIALOG_PICK_DIRECTORY, async () => {
-    const res = await dialog.showOpenDialog(wm().mainWindow!, {
-      title: '选择目录',
-      properties: ['openDirectory', 'createDirectory']
+    return wm().withNativeDialog(async (parent) => {
+      const res = await dialog.showOpenDialog(parent!, {
+        title: '选择目录',
+        properties: ['openDirectory', 'createDirectory']
+      })
+      return res.canceled || !res.filePaths.length ? null : res.filePaths[0]
     })
-    return res.canceled || !res.filePaths.length ? null : res.filePaths[0]
   })
 
   // ---- media ----

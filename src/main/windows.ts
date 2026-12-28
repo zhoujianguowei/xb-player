@@ -27,6 +27,7 @@ export class WindowManager {
   private dragTimer: NodeJS.Timeout | null = null
   private resizeTimer: NodeJS.Timeout | null = null
   private delayedTimers: NodeJS.Timeout[] = []
+  private dialogDepth = 0
 
   constructor(private readonly opts: WindowManagerOptions) {}
 
@@ -257,6 +258,9 @@ export class WindowManager {
     try {
       if (!visible) {
         overlay.setAlwaysOnTop(false)
+        // 原生对话框打开期间 overlay 是其父窗口（WM_TRANSIENT_FOR）：隐藏父窗口会让
+        // xdg-desktop-portal 对话框被取消关闭，因此保持 overlay 显示（对话框在更上层）。
+        if (this.dialogDepth > 0) return
         if (overlay.isVisible()) overlay.hide()
         return
       }
@@ -326,6 +330,55 @@ export class WindowManager {
       overlay.setFullScreen(on)
     } catch {
       // ignore
+    }
+  }
+
+  /**
+   * 以正确的父窗口打开原生对话框并在结束后恢复叠放状态。
+   *
+   * Linux 下 overlay 是独立的置顶顶层窗口（_NET_WM_STATE_ABOVE + FOCUSED）：
+   * 原生文件对话框（GTK / xdg-desktop-portal）若挂在 mainWindow 上，窗口叠放顺序
+   * 会是 mainWindow → dialog → overlay，对话框被 overlay 遮挡并截获点击（“添加”无响应）。
+   * 因此 Linux 下改用 overlay 作父窗口（WM_TRANSIENT_FOR=overlay），并在对话框期间
+   * 临时取消 overlay 置顶，让模态对话框排在 overlay 之上；关闭后恢复显示与叠放。
+   * macOS/Windows 的 overlay 本身是 mainWindow 的子窗口，保持挂在 mainWindow 上。
+   */
+  async withNativeDialog<T>(fn: (parent: BrowserWindow | null) => Promise<T>): Promise<T> {
+    const isLinux = process.platform === 'linux'
+    const overlay = this.overlay
+    const main = this.mainWindow
+    const useOverlay = isLinux && overlay != null && !overlay.isDestroyed()
+    const parent = useOverlay
+      ? overlay
+      : main != null && !main.isDestroyed()
+        ? main
+        : null
+    if (useOverlay) {
+      this.dialogDepth++
+      try {
+        overlay.setAlwaysOnTop(false)
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      return await fn(parent)
+    } finally {
+      if (useOverlay) {
+        this.dialogDepth = Math.max(0, this.dialogDepth - 1)
+        if (this.dialogDepth === 0) {
+          try {
+            overlay.show()
+            this.syncOverlay()
+            overlay.moveTop()
+            overlay.focus()
+          } catch {
+            // ignore
+          }
+          this.updateOverlayStacking()
+          this.scheduleFocusCheck(250)
+        }
+      }
     }
   }
 
