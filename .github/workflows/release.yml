@@ -182,7 +182,18 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
-        run: brew install meson ninja pkg-config
+        run: |
+          # Intel runner（macos-15-intel）是 Homebrew Tier 3，无预构建 bottle；
+          # brew install meson 会从源码重编 python@3.15 等 10 个依赖（约 1 小时）
+          # 并在 brew link 阶段与预装 Python 冲突失败。
+          # meson 是纯 Python 包，用独立 venv + pip 安装固定版本，避开 brew 依赖链。
+          python3 -m venv "$RUNNER_TEMP/meson-venv"
+          "$RUNNER_TEMP/meson-venv/bin/python" -m pip install \
+            --disable-pip-version-check --no-cache-dir "meson==1.12.1"
+          echo "$RUNNER_TEMP/meson-venv/bin" >> "$GITHUB_PATH"
+          # ninja 与 pkg-config GitHub macOS runner 镜像均已预装；仅缺失时兜底安装。
+          if ! command -v ninja >/dev/null 2>&1; then brew install ninja; fi
+          if ! command -v pkg-config >/dev/null 2>&1; then brew install pkg-config; fi
 
       - name: Build libmpv runtime from source (macOS)
         if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
@@ -244,7 +255,9 @@ jobs:
               test -f "$EMB_DIR/xiaobai_mpv.node"
               test -f "$EMB_DIR/lib/libmpv.2.dylib"
               test -f "$EMB_DIR/runtime-manifest.json"
-              node -e "const m = require(process.argv[1]); if (!m.isSupported() || typeof m.createPlayer !== 'function') { throw new Error('插件接口校验失败'); }" "$EMB_DIR/xiaobai_mpv.node"
+              # 注意：require 传入的若是不以 ./ 或 / 开头的相对路径，Node 会当作模块名
+              # 去 node_modules 查找（MODULE_NOT_FOUND），必须先 resolve 成绝对路径。
+              node -e "const path = require('node:path'); const m = require(path.resolve(process.argv[1])); if (!m.isSupported() || typeof m.createPlayer !== 'function') { throw new Error('插件接口校验失败'); }" "$EMB_DIR/xiaobai_mpv.node"
               ;;
           esac
 
