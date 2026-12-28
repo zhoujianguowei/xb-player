@@ -1014,7 +1014,7 @@ void sendImmediateReply(const std::shared_ptr<PlayerState> &state, long long req
         out += ",\"data\":";
         appendNodeJson(data, out);
     }
-    out += "\n";
+    out += "}\n";
     emitLine(state, out);
 }
 
