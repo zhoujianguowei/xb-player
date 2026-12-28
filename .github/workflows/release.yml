@@ -2,9 +2,11 @@
 #
 # 触发规则：只有推送到 `release/**` 分支（如 release/v0.1.0）会构建并发布；
 # 也可在 Actions 页面手动触发并填写 tag。版本号 = `release/` 之后的分支名
-# （`release/v0.1.0` → `v0.1.0`）。每次发版只保留本次 Release：全部平台构建
-# 校验成功后才删除仓库里所有历史 Release（连同 tag），再发布本次版本；
-# 同一分支重复推送即重新发布。任何平台失败都不会动历史 Release。
+# （`release/v0.1.0` → `v0.1.0`）。
+# 发布策略（全部平台构建校验成功后才发布）：
+#   - 同一版本已存在 Release（同名 tag）：覆盖该版本（替换 Release 与 tag 为本次构建）；
+#   - 不同版本：新增 Release 与 tag，不清除任何历史 Release/tag。
+# 任何平台失败只清理本次 staging 草稿，不动已有 Release。
 #
 # 构建平台（均随包内置 mpv）：
 #   linux-x64   ubuntu-22.04
@@ -25,7 +27,7 @@
 # 不使用 actions/upload-artifact：私有仓库免费版 Actions artifact 存储只有 500 MB，
 # 而一次发版的 4 个平台安装包约 1.2 GB，上传必然触发 "Artifact storage quota has been hit"。
 # 各平台构建、校验完成后直接上传到 staging draft Release（Release 资产不占
-# Actions 存储配额），全部成功后再清理历史 Release 并把草稿发布为正式版本。
+# Actions 存储配额），全部成功后再把草稿发布为正式版本（同版本覆盖、不同版本新增）。
 #
 # 可选 Secrets（缺失时自动跳过，不影响产出）：
 #   APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID  macOS 签名+公证
@@ -270,7 +272,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
 
-  # 所有平台构建并校验通过后才发布；删除全部历史 Release/tag，再把本次草稿发布为正式版本。
+  # 所有平台构建并校验通过后才发布：同版本覆盖（替换同名 Release/tag），
+  # 不同版本新增 Release；不删除历史 Release。
   publish:
     name: Publish release
     needs: [prepare, build]
@@ -281,7 +284,7 @@ jobs:
       RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - name: Publish release (purge historical releases)
+      - name: Publish release (overwrite same version / keep history)
         run: |
           set -eu
           case "$VERSION" in ''|*[!A-Za-z0-9._-]*) echo "非法版本号: $VERSION"; exit 1;; esac
@@ -295,21 +298,21 @@ jobs:
             printf '%s\n' "$ASSET_NAMES" | grep -Eq -- "$pattern" || { echo "缺少安装包类型: $pattern"; exit 1; }
           done
 
-          # 每次发版只保留本次 Release：删除除本次草稿外的所有历史 Release（含 draft）
-          RELEASE_IDS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.id != $RELEASE_ID) | .id")
-          while IFS= read -r id; do
-            [ -n "$id" ] || continue
-            echo "删除历史 Release id=$id"
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" >/dev/null || exit 1
-          done <<< "$RELEASE_IDS"
+          # 同版本覆盖：若已存在同名 tag 的 Release，仅删除该版本的 Release；
+          # 不触碰任何其他历史版本 Release。
+          EXISTING_RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" --jq '.id' 2>/dev/null || true)
+          if [ -n "$EXISTING_RELEASE_ID" ]; then
+            echo "同版本 Release 已存在 (id=$EXISTING_RELEASE_ID)，覆盖发布"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$EXISTING_RELEASE_ID" >/dev/null || exit 1
+          else
+            echo "新版本 $VERSION：新增 Release，保留历史版本"
+          fi
 
-          # 清理所有历史 tag（草稿尚未创建 tag），避免旧 tag 残留或指向旧 commit
-          TAG_REFS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags" --jq '.[].ref')
-          while IFS= read -r ref; do
-            [ -n "$ref" ] || continue
-            echo "删除历史 tag $ref"
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/${ref#refs/}" >/dev/null || exit 1
-          done <<< "$TAG_REFS"
+          # 同版本覆盖时更新 tag 指向本次构建；不同版本时旧 tag 不存在，跳过。
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "删除同版本旧 tag refs/tags/$VERSION"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$VERSION" >/dev/null || exit 1
+          fi
 
           # 发布草稿：把临时 staging tag 改名为最终版本号并公开
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
@@ -320,7 +323,7 @@ jobs:
             -F prerelease=false \
             -f make_latest=true \
             --jq '{id, tag_name, draft, html_url}'
-          echo "Release $VERSION 已发布"
+          echo "Release $VERSION 已发布（历史 Release 保留）"
 
   # 任一平台失败时清理本次 staging 草稿，历史 Release 保持不变。
   cleanup-staging:
