@@ -135,6 +135,9 @@ function PlayerShell(): JSX.Element {
   const handleWheel = (e: React.WheelEvent): void => {
     const st = useAppStore.getState()
     if (st.ui.modal || st.ui.menu || st.ui.contextMenu || st.ui.dragging) return
+    // UI 区域（播放列表侧栏、控制栏等）内的滚轮交给其自身处理（如列表滚动），不调整音量。
+    const target = e.target as HTMLElement | null
+    if (target?.closest('[data-ui]')) return
     if (e.deltaY === 0) return
     const now = performance.now()
     if (now - lastWheelRef.current < 50) return
