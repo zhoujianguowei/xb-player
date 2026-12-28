@@ -194,6 +194,9 @@ jobs:
           # ninja 与 pkg-config GitHub macOS runner 镜像均已预装；仅缺失时兜底安装。
           if ! command -v ninja >/dev/null 2>&1; then brew install ninja; fi
           if ! command -v pkg-config >/dev/null 2>&1; then brew install pkg-config; fi
+          # FFmpeg x86_64 的手写汇编需要 nasm（arm64 用 clang 内置汇编器，不需要）；
+          # nasm 无额外依赖，Intel runner 上 brew 从源码构建很快。
+          if ! command -v nasm >/dev/null 2>&1; then brew install nasm; fi
 
       - name: Build libmpv runtime from source (macOS)
         if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
