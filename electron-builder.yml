@@ -88,48 +88,43 @@ mac:
 # - macOS：生成 CFBundleDocumentTypes，Finder 右键「打开方式」显示小白影音；
 #   rank: Alternate 表示不抢占系统默认关联，role: Viewer 表示只读播放。
 # - Windows：NSIS 安装时写注册表，右键菜单注册「Open with 小白影音」。
-# - Linux：mimeType 生成 shared-mime-info 包并写入 .desktop MimeType（见 linux.mimeTypes）。
+# - Linux：关联由 linux.mimeTypes 写入 .desktop 的 MimeType；这里刻意不写 mimeType 字段，
+#   因为 electron-builder 为 Linux 生成的 shared-mime-info XML 会把文件图标硬编码为
+#   x-office-document（办公文档图标），覆盖视频文件的正常图标（video-x-generic）。
+#   常见视频扩展名已由系统 freedesktop.org.xml 的 glob/magic 规则识别，无需重复声明。
 fileAssociations:
   - ext: mp4
     name: MP4 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/mp4
   - ext: m4v
     name: M4V 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/x-m4v
   - ext: mkv
     name: Matroska 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/x-matroska
   - ext: avi
     name: AVI 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/x-msvideo
   - ext: mov
     name: QuickTime 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/quicktime
   - ext: wmv
     name: Windows Media 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/x-ms-wmv
   - ext: flv
     name: Flash 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/x-flv
   - ext: f4v
     name: Flash MP4 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/x-f4v
   - ext: f4p
     name: Flash MP4 保护视频
     role: Viewer
@@ -138,90 +133,72 @@ fileAssociations:
     name: RealMedia 视频
     role: Viewer
     rank: Alternate
-    mimeType: application/vnd.rn-realmedia
   - ext: rmvb
     name: RealMedia 视频（RMVB）
     role: Viewer
     rank: Alternate
-    mimeType: application/vnd.rn-realmedia-vbr
   - ext: ts
     name: MPEG 传输流
     role: Viewer
     rank: Alternate
-    mimeType: video/mp2t
   - ext: m2ts
     name: BD AVCHD 传输流
     role: Viewer
     rank: Alternate
-    mimeType: video/mp2t
   - ext: mts
     name: AVCHD 传输流
     role: Viewer
     rank: Alternate
-    mimeType: video/mp2t
   - ext: tp
     name: MPEG 传输流（TP）
     role: Viewer
     rank: Alternate
-    mimeType: video/mp2t
   - ext: trp
     name: MPEG 传输流（TRP）
     role: Viewer
     rank: Alternate
-    mimeType: video/mp2t
   - ext: dat
     name: MPEG 视频数据（VCD）
     role: Viewer
     rank: Alternate
-    mimeType: video/mpeg
   - ext: mpg
     name: MPEG 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/mpeg
   - ext: mpeg
     name: MPEG 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/mpeg
   - ext: vob
     name: DVD VOB 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/mpeg
   - ext: webm
     name: WebM 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/webm
   - ext: ogv
     name: Ogg 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/ogg
   - ext: ogm
     name: Ogg Media 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/ogg
   - ext: 3gp
     name: 3GP 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/3gpp
   - ext: 3g2
     name: 3G2 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/3gpp2
   - ext: divx
     name: DivX 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/x-msvideo
   - ext: asf
     name: ASF 视频
     role: Viewer
     rank: Alternate
-    mimeType: video/x-ms-asf
 
