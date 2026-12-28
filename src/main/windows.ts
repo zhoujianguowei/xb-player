@@ -299,8 +299,15 @@ export class WindowManager {
     if (main.isFullScreen()) {
       // On Linux, Electron's fullscreen window bounds can include a small WM offset while the
       // real X11 window covers the full display; use the display bounds to keep the overlay aligned.
-      const display = screen.getDisplayMatching(main.getBounds())
-      overlay.setBounds(display.bounds)
+      // On macOS fullscreen the usable area starts below the notch/menu-bar strip (screen.availTop),
+      // so align the overlay with the actual fullscreen window bounds instead of display.bounds;
+      // otherwise the top strip of the overlay (top bar) is clipped by the system safe area.
+      if (process.platform === 'linux') {
+        const display = screen.getDisplayMatching(main.getBounds())
+        overlay.setBounds(display.bounds)
+      } else {
+        overlay.setBounds(main.getBounds())
+      }
       return
     }
     overlay.setBounds(main.getBounds())
