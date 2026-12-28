@@ -176,10 +176,34 @@ function bundleLinux() {
 // ---------------------------------------------------------------------------
 // Windows: copy local mpv.exe or download shinchiro's build from GitHub
 // ---------------------------------------------------------------------------
-async function fetchBuffer(url) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'xiaobai-player-mpv-bundler' }, redirect: 'follow', signal: AbortSignal.timeout(180000) })
-  if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`)
-  return Buffer.from(await res.arrayBuffer())
+async function fetchBuffer(url, { attempts = 3 } = {}) {
+  let lastError = null
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'xiaobai-player-mpv-bundler' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(180000),
+      })
+      if (!res.ok) {
+        const err = new Error(`HTTP ${res.status} ${url}`)
+        err.status = res.status
+        throw err
+      }
+      return Buffer.from(await res.arrayBuffer())
+    } catch (err) {
+      lastError = err
+      const status = err?.status
+      // 4xx（429 限流除外）是确定性错误，重试没有意义
+      if (status >= 400 && status < 500 && status !== 429) throw err
+      if (attempt < attempts) {
+        const delayMs = attempt * 2000
+        warn(`下载失败（第 ${attempt}/${attempts} 次）：${err?.message || err}，${delayMs}ms 后重试 ${url}`)
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+  throw lastError
 }
 
 // mpv.exe statically imports vulkan-1.dll. Electron bundles a Vulkan loader next to
